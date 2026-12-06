@@ -147,17 +147,17 @@
 
 ## CRYPTO10 · 2026-12-06
 
-可用圖表 **0** 檔。在 GitHub Pages 開啟掃描器檢視圖表。
+可用圖表 **10** 檔。在 GitHub Pages 開啟掃描器檢視圖表。
 
 | 代號 | 近 5 根 | 線 |
 | --- | --- | --- |
-| BTCUSDT | HTTP Error 403: Forbidden | — |
-| ETHUSDT | HTTP Error 403: Forbidden | — |
-| BNBUSDT | HTTP Error 403: Forbidden | — |
-| XRPUSDT | HTTP Error 403: Forbidden | — |
-| SOLUSDT | HTTP Error 403: Forbidden | — |
-| TRXUSDT | HTTP Error 403: Forbidden | — |
-| HYPEUSDT | HTTP Error 403: Forbidden | — |
-| ZECUSDT | HTTP Error 403: Forbidden | — |
-| DOGEUSDT | HTTP Error 403: Forbidden | — |
-| XMRUSDT | HTTP Error 403: Forbidden | — |
+| BTCUSDT | — | 向下趨勢線 |
+| ETHUSDT | — | 向下趨勢線 |
+| BNBUSDT | — | — |
+| XRPUSDT | — | 向下趨勢線 |
+| SOLUSDT | — | 向下趨勢線 |
+| TRXUSDT | — | 向下趨勢線 |
+| HYPEUSDT | — | 向上趨勢線 |
+| ZECUSDT | 觸碰 | 向上趨勢線 |
+| DOGEUSDT | 觸碰 | 向下趨勢線 |
+| XMRUSDT | — | — |

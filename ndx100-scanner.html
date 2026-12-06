@@ -1629,13 +1629,35 @@ function parseBybitBars(json) {
   return bars;
 }
 
+function parseBinanceBars(rows) {
+  if (!Array.isArray(rows) || !rows.length) throw new Error("binance empty");
+  const bars = [];
+  for (const row of rows) {
+    if (!row || row.length < 5) continue;
+    const o = +row[1], h = +row[2], l = +row[3], c = +row[4];
+    if ([o, h, l, c].some(x => Number.isNaN(x))) continue;
+    bars.push({ t: +row[0], o, h, l, c });
+  }
+  if (bars.length < 50) throw new Error("too few bars");
+  if (!isDailyBars(bars, "1d")) {
+    throw new Error(`非日線資料（gap≈${medianGapDays(bars).toFixed(1)}d）`);
+  }
+  return bars;
+}
+
 async function fetchCryptoDailyBars(symbol) {
   const pair = toBybitSymbol(symbol);
-  const bybitUrl = `https://api.bybit.com/v5/market/kline?category=linear&symbol=${encodeURIComponent(pair)}&interval=D&limit=1000`;
+  const bybitQ = `category=linear&symbol=${encodeURIComponent(pair)}&interval=D&limit=1000`;
+  const bybitUrl = `https://api.bybit.com/v5/market/kline?${bybitQ}`;
+  const bytickUrl = `https://api.bytick.com/v5/market/kline?${bybitQ}`;
+  const binanceUrl = `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(pair)}&interval=1d&limit=1000`;
   const urls = [
     `${LOCAL_BASE}/api/chart?symbol=${encodeURIComponent(pair)}`,
     bybitUrl,
-    "https://corsproxy.io/?" + encodeURIComponent(bybitUrl)
+    bytickUrl,
+    binanceUrl,
+    "https://corsproxy.io/?" + encodeURIComponent(bybitUrl),
+    "https://corsproxy.io/?" + encodeURIComponent(binanceUrl)
   ];
   let lastErr = null;
   let backoff = 400;
@@ -1649,6 +1671,7 @@ async function fetchCryptoDailyBars(symbol) {
         const json = await res.json();
         if (json?.error) throw new Error(json.error);
         if (json?.chart) return parseYahooBars(json);
+        if (Array.isArray(json) && Array.isArray(json[0])) return parseBinanceBars(json);
         return parseBybitBars(json);
       } catch (e) {
         lastErr = e;

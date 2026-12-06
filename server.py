@@ -44,18 +44,44 @@ def to_bybit_symbol(symbol: str) -> str:
     return s + "USDT" if s else s
 
 
+def fetch_binance_as_bybit(pair: str) -> dict:
+    url = f"https://api.binance.com/api/v3/klines?symbol={pair}&interval=1d&limit=1000"
+    rows = json.loads(http_get(url, timeout=40).decode("utf-8"))
+    if not isinstance(rows, list) or not rows:
+        raise RuntimeError(f"binance {pair}: empty kline")
+    lst = []
+    for row in reversed(rows):
+        if not row or len(row) < 5:
+            continue
+        lst.append([str(row[0]), str(row[1]), str(row[2]), str(row[3]), str(row[4])])
+    if len(lst) < 50:
+        raise RuntimeError(f"binance {pair}: too few bars")
+    return {"retCode": 0, "retMsg": "OK", "result": {"symbol": pair, "category": "linear", "list": lst}}
+
+
 def fetch_bybit_kline(symbol: str) -> dict:
+    """USDT daily klines: Bybit linear, then Bybit mirror, then Binance (GitHub Actions often 403s api.bybit.com)."""
     pair = to_bybit_symbol(symbol)
-    url = (
-        "https://api.bybit.com/v5/market/kline"
-        f"?category=linear&symbol={pair}&interval=D&limit=1000"
-    )
-    data = json.loads(http_get(url, timeout=40).decode("utf-8"))
-    if data.get("retCode") != 0:
-        raise RuntimeError(f"bybit {pair}: {data.get('retMsg') or 'error'}")
-    if not ((data.get("result") or {}).get("list")):
-        raise RuntimeError(f"bybit {pair}: empty kline")
-    return data
+    last: Exception | None = None
+    bybit_headers = {"Referer": "https://www.bybit.com/", "Origin": "https://www.bybit.com"}
+    for host in ("https://api.bybit.com", "https://api.bytick.com"):
+        url = f"{host}/v5/market/kline?category=linear&symbol={pair}&interval=D&limit=1000"
+        try:
+            data = json.loads(http_get(url, timeout=40, extra_headers=bybit_headers).decode("utf-8"))
+            if data.get("retCode") != 0:
+                last = RuntimeError(f"bybit {pair}: {data.get('retMsg') or 'error'}")
+                continue
+            if not ((data.get("result") or {}).get("list")):
+                last = RuntimeError(f"bybit {pair}: empty kline")
+                continue
+            return data
+        except Exception as e:
+            last = e
+            continue
+    try:
+        return fetch_binance_as_bybit(pair)
+    except Exception as e:
+        raise last or e
 
 
 def bybit_to_yahoo_chart(payload: dict, symbol: str) -> dict:
@@ -81,8 +107,11 @@ def bybit_to_yahoo_chart(payload: dict, symbol: str) -> dict:
     }
 
 
-def http_get(url: str, timeout: int = 30) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json,*/*"})
+def http_get(url: str, timeout: int = 30, extra_headers: dict | None = None) -> bytes:
+    headers = {"User-Agent": UA, "Accept": "application/json,*/*"}
+    if extra_headers:
+        headers.update(extra_headers)
+    req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read()
 
