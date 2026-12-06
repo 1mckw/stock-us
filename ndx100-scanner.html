@@ -834,7 +834,7 @@
     font-weight: 500;
     color: var(--dim);
   }
-  .pack-card canvas { display: block; width: 100%; height: auto; }
+  .pack-card canvas { display: block; width: 100%; height: auto; min-height: 180px; }
   .pack-card .info {
     display: flex;
     flex-wrap: wrap;
@@ -3427,8 +3427,50 @@ function showSingle(r, opts = {}) {
   if (!opts.skipScroll) scrollPageTop();
 }
 
+let packChartObserver = null;
+
+function disconnectPackCharts() {
+  packChartObserver?.disconnect();
+  packChartObserver = null;
+}
+
+function releasePackCanvas(canvas) {
+  if (!canvas) return;
+  const h = canvas.style.height;
+  canvas.width = 1;
+  canvas.height = 1;
+  if (h) canvas.style.height = h;
+}
+
+function observePackCharts(box) {
+  disconnectPackCharts();
+  if (!box) return;
+  const drawCard = (card) => {
+    if (!card || card._packDrawn || !card._packDraw) return;
+    card._packDrawn = true;
+    card._packDraw();
+  };
+  if (typeof IntersectionObserver !== "function") {
+    box.querySelectorAll(".pack-card").forEach(drawCard);
+    return;
+  }
+  packChartObserver = new IntersectionObserver((entries) => {
+    for (const en of entries) {
+      const card = en.target;
+      if (en.isIntersecting) {
+        drawCard(card);
+      } else if (card._packDrawn) {
+        releasePackCanvas(card._packCanvas);
+        card._packDrawn = false;
+      }
+    }
+  }, { root: null, rootMargin: "280px 0px", threshold: 0.01 });
+  box.querySelectorAll(".pack-card").forEach((card) => packChartObserver.observe(card));
+}
+
 function renderPack() {
   const box = $("packView");
+  disconnectPackCharts();
   box.innerHTML = "";
   let i = 0;
   const rows = filteredResults().filter(r => r.bars);
@@ -3490,18 +3532,24 @@ function renderPack() {
         card.click();
       }
     };
+    card._packCanvas = canvas;
+    card._packDrawn = false;
+    card._packDraw = () => {
+      drawChart(canvas, r.bars, rowAnalysis(r, skip), r.symbol, {
+        date: state.packDate,
+        compact: true,
+        skipLast: skip
+      });
+    };
     box.appendChild(card);
-    drawChart(canvas, r.bars, rowAnalysis(r, skip), r.symbol, {
-      date: state.packDate,
-      compact: true,
-      skipLast: skip
-    });
   }
   if (!box.children.length) {
     const active = anyFilterOn();
     box.innerHTML = active
       ? `<div class="empty"><div class="empty-ico"></div><h3>沒有符合篩選的圖表</h3><p>試試「突破」「收回」「觸碰」或「過去訊號」，或清除篩選。</p></div>`
       : `<div class="empty"><div class="empty-ico"></div><h3>尚無可用圖表</h3><p>掃描完成後會顯示在這裡。</p></div>`;
+  } else {
+    observePackCharts(box);
   }
 }
 
@@ -3822,6 +3870,7 @@ async function runScan() {
   $("btnSingle").disabled = true;
   setIndexChipsDisabled(true);
   $("resultList").innerHTML = "";
+  disconnectPackCharts();
   $("packView").innerHTML = "";
   showPane("emptyHint");
   setViewerTitle("掃描中", "分析 NDX100 · DJI30 · CRYPTO10 日線…");
