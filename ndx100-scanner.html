@@ -2685,16 +2685,6 @@ function syncPinnedViewer() {
   document.body.classList.toggle("is-single", pin);
 }
 
-function scrollPageTop() {
-  const stage = document.querySelector(".viewer-stage");
-  if (stage) stage.scrollTop = 0;
-  const viewer = document.querySelector(".viewer");
-  if (viewer) viewer.scrollTop = 0;
-  window.scrollTo(0, 0);
-  document.documentElement.scrollTop = 0;
-  document.body.scrollTop = 0;
-}
-
 /** 檢視區面板切換（empty / single / pack） */
 function showPane(id) {
   const next = $(id);
@@ -3433,7 +3423,6 @@ function showSingle(r, opts = {}) {
     $("mainLegend").textContent = r.error || "無資料";
     replayAnim(wrap, "is-swap");
     renderSignalCases(r);
-    if (!opts.skipScroll) scrollPageTop();
     return;
   }
   const analysis = rowAnalysis(r, state.ignoreLastBars);
@@ -3447,7 +3436,6 @@ function showSingle(r, opts = {}) {
   replayAnim(wrap, "is-swap");
   renderSignalCases(r);
   syncFilterChips({ skipCount: true });
-  if (!opts.skipScroll) scrollPageTop();
 }
 
 let packChartObserver = null;
@@ -3615,7 +3603,6 @@ function setView(v) {
     displaySymbol(state.selected) || "單圖",
     state.packDate ? `日線 · ${state.packDate}` : "日線單圖"
   );
-  scrollPageTop();
 }
 
 function updatePackButton() {
