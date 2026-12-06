@@ -25,7 +25,7 @@ python scan.py --index both
 
 在 GitHub 只跑 **Actions → Scan → Run workflow**，會掃描 NDX100 + DJI30 + CRYPTO30 並更新網站。
 
-平日自動兩次：**10:30 UTC**、**22:30 UTC**（掃描 + 更新網站）。
+每 4 小時自動一次（UTC 整點：0/4/8/12/16/20，掃描 + 更新網站）。
 
 掃描完成後可直接在 GitHub 上看：
 

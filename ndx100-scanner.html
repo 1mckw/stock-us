@@ -1320,10 +1320,10 @@ const CFG = {
   hlWindow: 200, // 200 高低：突破前高低點的搜尋窗
   hlFreshBars: 20, // 最新 20 根用來判斷是否突破前高低點
   skipLastBarsMax: 20,
-  chartWindow: 600, // 圖表預設顯示根數
+  chartWindow: 400, // 圖表預覽預設顯示最近 400 根
   packBarsMax: 1000, // Chartpack／掃描結果最多留最近 1000 根
-  chartRightPadBars: 20, // 單圖視窗右緣預留空白（根）
-  packRightPadBars: 40, // Chartpack 最新 K 右側空白（根）
+  chartRightPadBars: 50, // 單圖視窗右緣預留空白（根）
+  packRightPadBars: 50, // Chartpack 最新 K 右側空白（根）
   colors: {
     bg: "#0e0f12",
     grid: "#20232a",
@@ -2254,7 +2254,7 @@ function drawChart(canvas, bars, analysis, symbol, opts = {}) {
 
   const total = bars.length;
   const rightPad = compact ? (CFG.packRightPadBars | 0) : (CFG.chartRightPadBars | 0);
-  const defaultWin = (compact ? 260 : (CFG.chartWindow || 600)) + rightPad;
+  const defaultWin = (CFG.chartWindow || 400) + rightPad;
   let win = opts.window || defaultWin;
   win = Math.max(1, Math.min(total + rightPad, win));
   let end = opts.end != null ? opts.end : total + rightPad;
@@ -3356,7 +3356,7 @@ const CHART_ZOOM_MIN = 20;
 function defaultChartView(bars) {
   const n = bars?.length || 0;
   const rightPad = CFG.chartRightPadBars | 0;
-  const win = Math.min(n, CFG.chartWindow || 600) + rightPad;
+  const win = Math.min(n, CFG.chartWindow || 400) + rightPad;
   return { win, end: n + rightPad };
 }
 
