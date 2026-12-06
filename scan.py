@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Headless NDX100 / DJI30 / CRYPTO30 daily scanner for local use and GitHub Actions.
+"""Headless NDX100 / DJI30 / CRYPTO10 daily scanner for local use and GitHub Actions.
 
 Trend lines follow the four-point expanding-window rules (same concept as ts):
   ≥4 merged wick touches, support slope ≥ 0, resistance slope ≤ 0.
@@ -14,7 +14,15 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from server import CRYPTO30_SYMBOLS, DJI30_SYMBOLS, PACKS_DIR, ensure_packs_dir, http_get
+from server import (
+    CRYPTO30_SYMBOLS,
+    DJI30_SYMBOLS,
+    PACKS_DIR,
+    ensure_packs_dir,
+    fetch_bybit_kline,
+    http_get,
+    is_crypto_symbol,
+)
 
 NDX100_FALLBACK = [
     "AAPL", "ABNB", "ADBE", "ADI", "ADP", "ADSK", "AEP", "ALAB", "ALNY", "AMAT", "AMD", "AMGN", "AMZN", "APP",
@@ -39,7 +47,7 @@ MAX_WICK_BREAKS = 5
 HORIZ_SLOPE_PCT = 0.015
 MIN_TOUCHES = 4
 WINDOWS = [200, 300, 400, 500, 600, 800, 1000]
-CHART_WINDOW = 600
+CHART_WINDOW = 1000  # 存檔／畫圖最多留最近 1000 根日線
 TREND_SIGNAL_BARS = 5
 
 
@@ -61,7 +69,38 @@ def median_gap_days(bars: list[dict]) -> float:
     return gaps[len(gaps) // 2]
 
 
-def parse_yahoo_bars(payload: dict) -> list[dict]:
+def price_decimals(symbol: str, sample: float) -> int:
+    if is_crypto_symbol(symbol):
+        return 6 if abs(float(sample)) >= 1 else 8
+    return 2
+
+
+def parse_bybit_bars(payload: dict, symbol: str = "") -> list[dict]:
+    rows = list(reversed((payload.get("result") or {}).get("list") or []))
+    bars = []
+    for row in rows:
+        if not row or len(row) < 5:
+            continue
+        try:
+            o, h, l, c = float(row[1]), float(row[2]), float(row[3]), float(row[4])
+        except (TypeError, ValueError, IndexError):
+            continue
+        nd = price_decimals(symbol, c)
+        bars.append({
+            "t": int(row[0]),
+            "o": round(o, nd),
+            "h": round(h, nd),
+            "l": round(l, nd),
+            "c": round(c, nd),
+        })
+    if len(bars) < 50:
+        raise ValueError("too few bars")
+    if median_gap_days(bars) > 5:
+        raise ValueError(f"非日線資料（gap≈{median_gap_days(bars):.1f}d）")
+    return bars
+
+
+def parse_yahoo_bars(payload: dict, symbol: str = "") -> list[dict]:
     r = (payload.get("chart") or {}).get("result") or [None]
     r = r[0]
     if not r:
@@ -80,13 +119,15 @@ def parse_yahoo_bars(payload: dict) -> list[dict]:
             continue
         if any(x is None for x in (o, h, l, c)):
             continue
-        v = 0
-        try:
-            vv = q["volume"][i]
-            v = 0 if vv is None else float(vv)
-        except (KeyError, IndexError, TypeError):
-            pass
-        bars.append({"t": int(t) * 1000, "o": float(o), "h": float(h), "l": float(l), "c": float(c), "v": v})
+        o, h, l, c = float(o), float(h), float(l), float(c)
+        nd = price_decimals(symbol, c)
+        bars.append({
+            "t": int(t) * 1000,
+            "o": round(o, nd),
+            "h": round(h, nd),
+            "l": round(l, nd),
+            "c": round(c, nd),
+        })
     if len(bars) < 50:
         raise ValueError("too few bars")
     if gran and gran != "1d":
@@ -109,19 +150,51 @@ def fetch_ndx_symbols() -> list[str]:
     return list(NDX100_FALLBACK)
 
 
+def _is_rate_limit(err: BaseException) -> bool:
+    if getattr(err, "code", None) == 429:
+        return True
+    msg = str(err)
+    return "429" in msg or "Too Many Requests" in msg
+
+
 def fetch_daily_bars(symbol: str) -> list[dict]:
+    if is_crypto_symbol(symbol):
+        last = None
+        backoff = 0.4
+        for attempt in range(4):
+            try:
+                return parse_bybit_bars(fetch_bybit_kline(symbol), symbol)
+            except Exception as e:
+                last = e
+                if _is_rate_limit(e) and attempt < 3:
+                    time.sleep(backoff)
+                    backoff = min(backoff * 2, 8)
+                    continue
+                if attempt < 3:
+                    time.sleep(0.15)
+                    continue
+                break
+        raise last or RuntimeError("fetch failed")
     last = None
-    for rng in ("10y", "5y"):
+    backoff = 0.4
+    for rng in ("5y", "10y"):
         url = (
             f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
             f"?interval=1d&range={rng}&includePrePost=false"
         )
-        try:
-            raw = http_get(url, timeout=40)
-            return parse_yahoo_bars(json.loads(raw.decode("utf-8")))
-        except Exception as e:
-            last = e
-            time.sleep(0.4)
+        for attempt in range(4):
+            try:
+                raw = http_get(url, timeout=40)
+                return parse_yahoo_bars(json.loads(raw.decode("utf-8")), symbol)
+            except Exception as e:
+                last = e
+                if _is_rate_limit(e) and attempt < 3:
+                    time.sleep(backoff)
+                    backoff = min(backoff * 2, 8)
+                    continue
+                if attempt == 0:
+                    time.sleep(0.15)
+                break
     raise last or RuntimeError("fetch failed")
 
 
@@ -186,6 +259,14 @@ def wick_only_cross(bar, lp, resistance):
 
 def body_fully_held(bar, lp, resistance):
     return body_top(bar) < lp if resistance else body_bot(bar) > lp
+
+
+def close_cross(bar, lp, resistance):
+    return bar["c"] > lp if resistance else bar["c"] < lp
+
+
+def close_held(bar, lp, resistance):
+    return bar["c"] < lp if resistance else bar["c"] > lp
 
 
 def merge_touch_indices(indices):
@@ -497,7 +578,7 @@ def scan_index(index: str, date_str: str, sleep_s: float) -> dict:
         label = "DJI30"
     elif index == "crypto30":
         symbols = list(CRYPTO30_SYMBOLS)
-        label = "CRYPTO30"
+        label = "CRYPTO10"
     else:
         symbols = fetch_ndx_symbols()
         label = "NDX100"
@@ -529,7 +610,10 @@ def scan_index(index: str, date_str: str, sleep_s: float) -> dict:
         except Exception as e:
             results.append({"symbol": sym, "error": str(e)})
             print(f"  fail: {e}", flush=True)
-        time.sleep(sleep_s)
+            time.sleep(sleep_s if sleep_s > 0 else 0.4)
+        else:
+            if sleep_s > 0:
+                time.sleep(sleep_s)
     return {
         "date": date_str,
         "index": index,
@@ -552,20 +636,22 @@ def recent_signal(row: dict, lookback: int = TREND_SIGNAL_BARS) -> str:
         L = analysis.get(key)
         if not L or not L.get("line"):
             continue
+        if L.get("type") in ("hlLow", "hlHigh"):
+            continue
         resistance = L.get("kind") == "resistance"
         body_broke_at = -1
         for i in range(frm, n):
             y = y_at(L["line"], i)
             bar = bars[i]
-            body_brk = body_full_cross(bar, y, resistance)
+            close_brk = close_cross(bar, y, resistance)
             wick_brk = wick_only_cross(bar, y, resistance)
-            if body_brk:
+            if close_brk:
                 breakout = True
-            if body_brk and body_broke_at < 0:
+            if close_brk and body_broke_at < 0:
                 body_broke_at = i
-            elif not body_brk and not wick_brk and is_touch_bar(bar, y, resistance):
+            elif not close_brk and not wick_brk and is_touch_bar(bar, y, resistance):
                 touch = True
-            if body_broke_at >= 0 and i > body_broke_at and body_fully_held(bar, y, resistance):
+            if body_broke_at >= 0 and i > body_broke_at and close_held(bar, y, resistance):
                 reclaim = True
     if reclaim:
         return "收回"
@@ -629,10 +715,10 @@ def write_manifest(out: Path) -> dict:
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description="Scan NDX100 / DJI30 / CRYPTO30 daily trend lines")
+    p = argparse.ArgumentParser(description="Scan NDX100 / DJI30 / CRYPTO10 daily trend lines")
     p.add_argument("--index", choices=["ndx100", "dji30", "crypto30", "both"], default="both")
     p.add_argument("--date", default="", help="YYYY-MM-DD (UTC today if empty)")
-    p.add_argument("--sleep", type=float, default=0.25, help="delay between Yahoo requests")
+    p.add_argument("--sleep", type=float, default=0, help="delay after each successful Yahoo request (0 = none; 429/fail still backs off)")
     p.add_argument("--out", default="", help="output directory (default chartpacks/)")
     args = p.parse_args()
     date_str = args.date.strip() or today_iso()
@@ -644,7 +730,7 @@ def main() -> None:
     for idx in indexes:
         pack = scan_index(idx, date_str, args.sleep)
         fp = out / f"{idx}-{date_str}.json"
-        fp.write_text(json.dumps(pack, ensure_ascii=False), encoding="utf-8")
+        fp.write_text(json.dumps(pack, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         print(f"wrote {fp} · {pack['count']} ok", flush=True)
         written.append(pack)
     write_manifest(out)

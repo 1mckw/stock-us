@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>NDX100 日線掃描器 · 趨勢線 / Creek / Ice</title>
-<meta name="description" content="NDX100 / DJI30 / CRYPTO30 日線四點成線掃描器：向上／向下趨勢線、Creek、Ice，附逐日 Chartpack。" />
+<meta name="description" content="NDX100 / DJI30 / CRYPTO10 日線四點成線掃描器：向上／向下趨勢線、Creek、Ice，附逐日 Chartpack。" />
 <meta name="theme-color" content="#161618" />
 <meta name="color-scheme" content="dark" />
 <meta name="mobile-web-app-capable" content="yes" />
@@ -46,14 +46,15 @@
   }
 
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { height: 100%; }
+  html, body { height: auto; min-height: 100%; }
   body {
     font-family: var(--sans);
     font-size: 14px;
     line-height: 1.5;
     color: var(--text);
     background: var(--ground);
-    overflow: hidden;
+    overflow-x: hidden;
+    overflow-y: auto;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
     -webkit-tap-highlight-color: transparent;
@@ -71,10 +72,11 @@
 
   .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
   .app {
-    height: 100dvh;
+    height: auto;
+    min-height: 100dvh;
     min-width: 0;
     display: grid;
-    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(100dvh, 1fr);
   }
 
   /* ---------- Header ---------- */
@@ -255,7 +257,7 @@
     display: grid;
     grid-template-columns: 284px minmax(0, 1fr);
     min-width: 0;
-    min-height: 0;
+    min-height: 100dvh;
     overflow: hidden;
     align-items: stretch;
   }
@@ -329,6 +331,10 @@
     background: var(--raised);
     border-color: transparent;
     color: var(--text);
+  }
+  .filter-chip:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
   }
   .filter-chip.active { color: var(--text); }
   .filter-chip.active::after {
@@ -426,6 +432,8 @@
   .tag.is-break { color: var(--warn); }
   .tag.is-reclaim { color: var(--pos); }
   .tag.is-touch { color: var(--ice); }
+  .tag.is-chg-up { color: var(--pos); font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .tag.is-chg-dn { color: var(--neg); font-family: var(--mono); font-variant-numeric: tabular-nums; }
   .tag.is-err { color: var(--dim); }
   .pack-card header .tag,
   .pack-past .tag {
@@ -667,37 +675,65 @@
     color: var(--dim);
     margin-bottom: 8px;
   }
+  .signal-cases.is-idle,
+  .pack-past.is-idle {
+    cursor: pointer;
+  }
+  .signal-cases.is-idle:hover h3,
+  .pack-past.is-idle:hover h4 {
+    color: var(--text);
+  }
   .signal-cases .case-empty,
   .pack-past .case-empty {
     font-size: 12px;
     color: var(--muted);
     line-height: 1.45;
   }
-  .signal-case {
+  #signalCaseList {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    width: 100%;
-    height: 30px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .signal-cases .signal-case-kind {
+    flex: 0 0 100%;
+    min-width: 0;
+    margin-bottom: 1px;
+  }
+  .signal-cases .signal-case {
+    height: 24px;
+    min-width: 32px;
     padding: 0 8px;
+    font-size: 11.5px;
+  }
+  .signal-case {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    width: auto;
+    height: 26px;
+    padding: 0 9px;
     margin: 0;
-    border: 0;
-    border-radius: 6px;
-    background: transparent;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface-2);
     color: var(--text);
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 500;
+    line-height: 1;
     text-align: left;
     cursor: pointer;
+    flex: 0 0 auto;
   }
   .signal-case:hover:not(:disabled) {
     background: var(--raised);
-    border-color: transparent;
+    border-color: var(--line-strong);
   }
   .signal-case.is-on {
     background: var(--raised);
-    box-shadow: inset 2px 0 0 var(--accent-line);
+    border-color: var(--accent-line);
+    box-shadow: none;
   }
   .signal-case.is-on .skip { color: var(--text); }
   .signal-case .skip {
@@ -707,10 +743,11 @@
     flex: 0 0 auto;
   }
   .signal-case .tags {
-    display: flex;
-    gap: 6px;
+    display: inline-flex;
+    gap: 4px;
     flex: 0 0 auto;
     font-size: 11px;
+    pointer-events: none;
   }
   .legend {
     display: flex;
@@ -809,6 +846,10 @@
   }
   .pack-card .info .lg b { font-size: 11.5px; }
   .pack-past {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
     padding: 8px 10px 10px;
     border-top: 1px solid var(--rule);
   }
@@ -818,9 +859,23 @@
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--dim);
-    margin-bottom: 6px;
+    margin: 0;
   }
-  .pack-past .signal-case { height: 26px; font-size: 12px; }
+  .signal-case-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .signal-case-kind {
+    flex: 0 0 auto;
+    min-width: 2.2em;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .signal-case-kind.is-reclaim { color: var(--pos); }
+  .signal-case-kind.is-break { color: var(--warn); }
+  .pack-past .signal-case { height: 24px; font-size: 11.5px; padding: 0 8px; }
 
   /* ---------- Empty ---------- */
   .empty {
@@ -909,6 +964,45 @@
   }
 
   /* ---------- Responsive ---------- */
+  @media (min-width: 981px) {
+    body.is-single main {
+      overflow: visible;
+      align-items: start;
+    }
+    body.is-single .sidebar {
+      overflow: visible;
+    }
+    body.is-single #resultList {
+      overflow: visible;
+      flex: none;
+    }
+    body.is-single .viewer {
+      position: sticky;
+      top: 0;
+      z-index: 4;
+      align-self: start;
+      height: 100dvh;
+      max-height: 100dvh;
+      overflow: hidden;
+    }
+    body.is-single .viewer-stage {
+      overflow: hidden;
+      min-height: 0;
+    }
+    body.is-single #singleView.is-on {
+      height: 100%;
+      min-height: 0;
+      align-items: stretch;
+    }
+    body.is-single .chart-wrap {
+      min-height: 0;
+    }
+    body.is-single .signal-cases {
+      overflow: auto;
+      max-height: 100%;
+      align-self: stretch;
+    }
+  }
   @media (max-width: 1220px) {
     main { grid-template-columns: 248px minmax(0, 1fr); }
     .viewer { padding: 14px 16px 22px; }
@@ -919,6 +1013,7 @@
     .app {
       height: auto;
       min-height: 100dvh;
+      grid-template-rows: auto auto auto;
       padding-left: env(safe-area-inset-left);
       padding-right: env(safe-area-inset-right);
     }
@@ -966,7 +1061,7 @@
     }
     .viewer-stage { min-height: 240px; flex: 1; }
     #singleView.is-on { grid-template-columns: minmax(0, 1fr); }
-    .signal-case { min-height: 36px; height: 36px; }
+    .signal-case { min-height: 28px; height: 28px; }
     .pack-grid { grid-template-columns: minmax(0, 1fr); }
     .title-block h2 { font-size: 17px; }
     .list-head { display: none; }
@@ -1102,11 +1197,12 @@
             <button type="button" class="filter-chip" id="filterIndexAll" data-index="all" aria-pressed="true">ALL</button>
             <button type="button" class="filter-chip" id="filterIndexNdx" data-index="ndx100" aria-pressed="false">NDX100</button>
             <button type="button" class="filter-chip" id="filterIndexDji" data-index="dji30" aria-pressed="false">DJI30</button>
-            <button type="button" class="filter-chip" id="filterIndexCrypto" data-index="crypto30" aria-pressed="false">CRYPTO30</button>
-            <button type="button" class="filter-chip" id="filterBreakout" data-filter="breakout" aria-pressed="false" title="忽略最新 0 根的近 5 根，實體完全穿越趨勢線。加上「過去訊號」則改看忽略 1–20 根">突破</button>
-            <button type="button" class="filter-chip" id="filterReclaim" data-filter="reclaim" aria-pressed="false" title="忽略最新 0 根的近 5 根，先實體跌破再收回。加上「過去訊號」則改看忽略 1–20 根">收回</button>
-            <button type="button" class="filter-chip" id="filterTouch" data-filter="touch" aria-pressed="false">觸碰</button>
-            <button type="button" class="filter-chip" id="filterPast" data-filter="past" aria-pressed="false" title="忽略 1–20 根內曾出現突破或收回；與突破／收回同時開時只看該種訊號">過去訊號</button>
+            <button type="button" class="filter-chip" id="filterIndexCrypto" data-index="crypto30" aria-pressed="false">CRYPTO10</button>
+            <button type="button" class="filter-chip" id="filterBreakout" data-filter="breakout" aria-pressed="false" title="趨勢線近 5 根收盤穿越。200 高低不計入。加上「過去訊號」則改看忽略 1–20 根">突破</button>
+            <button type="button" class="filter-chip" id="filterReclaim" data-filter="reclaim" aria-pressed="false" title="趨勢線近 5 根先收盤跌破再收回。200 高低不計入。加上「過去訊號」則改看忽略 1–20 根">收回</button>
+            <button type="button" class="filter-chip" id="filterTouch" data-filter="touch" aria-pressed="false" title="趨勢線近 5 根觸碰。200 高低不計入">觸碰</button>
+            <button type="button" class="filter-chip" id="filterPast" data-filter="past" aria-pressed="false" title="忽略 1–20 根內趨勢線曾出現突破或收回（不含 200 高低）；與突破／收回同時開時只看該種訊號">過去訊號</button>
+            <button type="button" class="filter-chip" id="filterChgRank" aria-pressed="false" title="依當日收盤漲跌幅排序：點一下由高到低，再點由低到高">漲跌幅</button>
           </div>
         </div>
         <span class="filter-meta" id="filterMeta">顯示全部</span>
@@ -1178,14 +1274,10 @@ const DJI30_FALLBACK = [
   "MRK","MSFT","NKE","NVDA","PG","TRV","UNH","V","VZ","WMT"
 ];
 
-/** Crypto 市值前 30（不含穩定幣；Yahoo -USD） */
+/** Crypto 市值前 10（不含穩定幣；Bybit USDT 永續） */
 const CRYPTO30_FALLBACK = [
-  "BTC-USD","ETH-USD","BNB-USD","XRP-USD","SOL-USD",
-  "TRX-USD","HYPE32196-USD","ZEC-USD","DOGE-USD","XMR-USD",
-  "LINK-USD","LEO-USD","ADA-USD","XLM-USD","NEAR-USD",
-  "BCH-USD","UNI7083-USD","LTC-USD","AVAX-USD","SUI20947-USD",
-  "TON-USD","HBAR-USD","SHIB-USD","TAO22974-USD","CRO-USD",
-  "ENA-USD","QNT-USD","OKB-USD","AAVE-USD","PEPE24478-USD"
+  "BTCUSDT","ETHUSDT","BNBUSDT","XRPUSDT","SOLUSDT",
+  "TRXUSDT","HYPEUSDT","ZECUSDT","DOGEUSDT","XMRUSDT"
 ];
 
 const INDEXES = {
@@ -1202,15 +1294,15 @@ const INDEXES = {
     minRows: 25
   },
   crypto30: {
-    label: "CRYPTO30",
+    label: "CRYPTO10",
     fallback: CRYPTO30_FALLBACK,
     apiPath: "/api/crypto30",
-    minRows: 20
+    minRows: 8
   }
 };
 
 function displaySymbol(sym) {
-  return String(sym || "").replace(/-USD$/i, "").replace(/\d+$/, "");
+  return String(sym || "").replace(/USDT$/i, "").replace(/-USD$/i, "").replace(/\d+$/, "");
 }
 
 const CFG = {
@@ -1225,8 +1317,11 @@ const CFG = {
   horizSlopePct: 0.015,      // |m|*bars / midPrice < 1.5% → near horizontal
   minTouches: 4,
   windows: [200, 300, 400, 500, 600, 800, 1000], // 做線視窗（由小到大）
+  hlWindow: 200, // 200 高低：突破前高低點的搜尋窗
+  hlFreshBars: 20, // 最新 20 根用來判斷是否突破前高低點
   skipLastBarsMax: 20,
-  chartWindow: 600, // 圖表固定顯示根數
+  chartWindow: 600, // 圖表預設顯示根數
+  packBarsMax: 1000, // Chartpack／掃描結果最多留最近 1000 根
   chartRightPadBars: 20, // 單圖視窗右緣預留空白（根）
   packRightPadBars: 40, // Chartpack 最新 K 右側空白（根）
   colors: {
@@ -1263,12 +1358,14 @@ const state = {
   packDate: "",
   view: "single",
   filters: { breakout: false, reclaim: false, touch: false, past: false },
+  sortChg: 0,
   ignoreLastBars: 0,
   casePick: {},
   filterSkip: false,
   allowNegSlope: false,
   chartSymbol: null,
-  chartView: null
+  chartView: null,
+  pastOpen: {}
 };
 
 function currentIndexConfig() {
@@ -1323,6 +1420,72 @@ function todayISO() {
   return `${y}-${m}-${day}`;
 }
 
+function isCryptoSymbol(symbol, indexes) {
+  const s = String(symbol || "").toUpperCase();
+  if (s.endsWith("USDT") || s.endsWith("-USD")) return true;
+  return (indexes || []).includes("crypto30");
+}
+
+function toBybitSymbol(symbol) {
+  let s = String(symbol || "").toUpperCase().replace(/-/g, "").replace(/\d+/g, "");
+  if (s.endsWith("USDT")) return s;
+  if (s.endsWith("USD")) return s.slice(0, -3) + "USDT";
+  return s ? s + "USDT" : s;
+}
+
+function priceDecimals(crypto, sample) {
+  if (!crypto) return 2;
+  return Math.abs(Number(sample) || 0) >= 1 ? 6 : 8;
+}
+
+function roundPx(x, nd) {
+  const n = Number(x);
+  if (!Number.isFinite(n)) return n;
+  const d = nd == null ? 2 : nd;
+  const f = 10 ** d;
+  return Math.round(n * f) / f;
+}
+
+function compactBar(b, crypto) {
+  if (!b) return b;
+  const nd = priceDecimals(crypto, b.c != null ? b.c : b.o);
+  return {
+    t: b.t,
+    o: roundPx(b.o, nd),
+    h: roundPx(b.h, nd),
+    l: roundPx(b.l, nd),
+    c: roundPx(b.c, nd)
+  };
+}
+
+function shiftLine(L, offset) {
+  if (!L || offset <= 0) return L;
+  const line = L.line ? { m: L.line.m, b: L.line.b + L.line.m * offset } : L.line;
+  return {
+    ...L,
+    line,
+    start: L.start != null ? L.start - offset : L.start,
+    drawFrom: L.drawFrom != null ? L.drawFrom - offset : L.drawFrom,
+    drawTo: L.drawTo != null ? L.drawTo - offset : L.drawTo,
+    touches: (L.touches || []).map(i => i - offset).filter(i => i >= 0)
+  };
+}
+
+function trimBarsForPack(bars, analysis, maxN, crypto) {
+  const cap = maxN || CFG.packBarsMax || 1000;
+  const pack = (list) => (list || []).map(b => compactBar(b, crypto));
+  if (!bars || bars.length <= cap) {
+    return { bars: pack(bars), analysis };
+  }
+  const offset = bars.length - cap;
+  return {
+    bars: pack(bars.slice(-cap)),
+    analysis: analysis
+      ? { ...analysis, up: shiftLine(analysis.up, offset), down: shiftLine(analysis.down, offset) }
+      : analysis
+  };
+}
+
 /** 截斷至選定日期當日收盤（含） */
 function barsAsOf(bars, dateStr) {
   if (!dateStr || !bars?.length) return bars || [];
@@ -1375,12 +1538,10 @@ function parseYahooBars(json) {
   const bars = [];
   for (let i = 0; i < ts.length; i++) {
     const o = q.open?.[i], h = q.high?.[i], l = q.low?.[i], c = q.close?.[i];
-    const v = q.volume?.[i];
     if ([o, h, l, c].some(x => x == null || Number.isNaN(x))) continue;
     bars.push({
       t: ts[i] * 1000,
-      o: +o, h: +h, l: +l, c: +c,
-      v: v == null ? 0 : +v
+      o: +o, h: +h, l: +l, c: +c
     });
   }
   if (bars.length < 50) throw new Error("too few bars");
@@ -1440,10 +1601,76 @@ async function fetchAllUniverseSymbols() {
   return membership;
 }
 
-async function fetchDailyBars(symbol) {
-  // 勿用 range=max：Yahoo 會改成週/月/季線。10y/5y 可維持 interval=1d。
-  const ranges = ["10y", "5y"];
+function sleepMs(ms) {
+  return new Promise(r => setTimeout(r, ms));
+}
+
+function isRateLimited(res, err) {
+  if (res && res.status === 429) return true;
+  return /429|Too Many Requests|rate limit/i.test(String(err?.message || err || ""));
+}
+
+function parseBybitBars(json) {
+  if (json?.retCode != null && json.retCode !== 0) {
+    throw new Error(json.retMsg || "bybit error");
+  }
+  const rows = [...((json?.result?.list) || [])].reverse();
+  const bars = [];
+  for (const row of rows) {
+    if (!row || row.length < 5) continue;
+    const o = +row[1], h = +row[2], l = +row[3], c = +row[4];
+    if ([o, h, l, c].some(x => Number.isNaN(x))) continue;
+    bars.push({ t: +row[0], o, h, l, c });
+  }
+  if (bars.length < 50) throw new Error("too few bars");
+  if (!isDailyBars(bars, "1d")) {
+    throw new Error(`非日線資料（gap≈${medianGapDays(bars).toFixed(1)}d）`);
+  }
+  return bars;
+}
+
+async function fetchCryptoDailyBars(symbol) {
+  const pair = toBybitSymbol(symbol);
+  const bybitUrl = `https://api.bybit.com/v5/market/kline?category=linear&symbol=${encodeURIComponent(pair)}&interval=D&limit=1000`;
+  const urls = [
+    `${LOCAL_BASE}/api/chart?symbol=${encodeURIComponent(pair)}`,
+    bybitUrl,
+    "https://corsproxy.io/?" + encodeURIComponent(bybitUrl)
+  ];
   let lastErr = null;
+  let backoff = 400;
+  for (const url of urls) {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      let res = null;
+      try {
+        res = await fetch(url);
+        if (res.status === 429) throw new Error("HTTP 429");
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const json = await res.json();
+        if (json?.error) throw new Error(json.error);
+        if (json?.chart) return parseYahooBars(json);
+        return parseBybitBars(json);
+      } catch (e) {
+        lastErr = e;
+        if (isRateLimited(res, e) && attempt < 3) {
+          await sleepMs(backoff);
+          backoff = Math.min(backoff * 2, 8000);
+          continue;
+        }
+        if (attempt === 0 && !isRateLimited(res, e)) await sleepMs(150);
+        break;
+      }
+    }
+  }
+  throw lastErr || new Error("fetch failed");
+}
+
+async function fetchDailyBars(symbol) {
+  if (isCryptoSymbol(symbol)) return fetchCryptoDailyBars(symbol);
+  // 勿用 range=max：Yahoo 會改成週/月/季線。先 5y（足夠 1000 根日線），失敗再 10y。
+  const ranges = ["5y", "10y"];
+  let lastErr = null;
+  let backoff = 400;
   for (const range of ranges) {
     const urls = [
       `${LOCAL_BASE}/api/chart?symbol=${encodeURIComponent(symbol)}&range=${range}`,
@@ -1452,14 +1679,25 @@ async function fetchDailyBars(symbol) {
       )
     ];
     for (const url of urls) {
-      try {
-        const res = await fetch(url);
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        const json = await res.json();
-        if (json?.error) throw new Error(json.error);
-        return parseYahooBars(json);
-      } catch (e) {
-        lastErr = e;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        let res = null;
+        try {
+          res = await fetch(url);
+          if (res.status === 429) throw new Error("HTTP 429");
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const json = await res.json();
+          if (json?.error) throw new Error(json.error);
+          return parseYahooBars(json);
+        } catch (e) {
+          lastErr = e;
+          if (isRateLimited(res, e) && attempt < 3) {
+            await sleepMs(backoff);
+            backoff = Math.min(backoff * 2, 8000);
+            continue;
+          }
+          if (attempt === 0 && !isRateLimited(res, e)) await sleepMs(150);
+          break;
+        }
       }
     }
   }
@@ -1505,6 +1743,16 @@ function isTouchBar(bar, lp, resistance) {
 
 function bodyFullCross(bar, lp, resistance) {
   return resistance ? bodyBot(bar) > lp : bodyTop(bar) < lp;
+}
+
+/** 收盤在穿越側：支撐收在線下、壓力收在線上 */
+function closeCross(bar, lp, resistance) {
+  return resistance ? bar.c > lp : bar.c < lp;
+}
+
+/** 收盤在持有側：支撐收在線上、壓力收在線下 */
+function closeHeld(bar, lp, resistance) {
+  return resistance ? bar.c < lp : bar.c > lp;
 }
 
 function wickOnlyCross(bar, lp, resistance) {
@@ -1796,15 +2044,101 @@ function analyzeSymbol(bars, mode, skipLast = 0, fitOpts = {}) {
     if (L?.windowSize) usedWindow = usedWindow == null ? L.windowSize : Math.max(usedWindow, L.windowSize);
   }
 
-  const out = { up, down, window: usedWindow, bars, why, autoNegSlope: false };
+  let result = { up, down, window: usedWindow, bars, why, autoNegSlope: false };
   if (!allowNeg && !fitOpts._noRetry && !up && !down) {
     const retry = analyzeSymbol(bars, mode, skipLast, { allowNegSlope: true, _noRetry: true });
     if (retry.up || retry.down) {
       retry.autoNegSlope = true;
-      return retry;
+      result = retry;
     }
   }
-  return out;
+  if (!fitOpts._noRetry) return applyHlFallback(result, bars, skipLast);
+  return result;
+}
+
+function isHlLine(L) {
+  return L?.type === "hlLow" || L?.type === "hlHigh";
+}
+
+/** 某一側趨勢線畫不出時，改畫該側 200 高／低水平線。 */
+function applyHlFallback(analysis, bars, skipLast = 0) {
+  if (!analysis) return analysis;
+  const needUp = !analysis.up;
+  const needDown = !analysis.down;
+  if (!needUp && !needDown) return analysis;
+  const hl = analyzeHl200(bars, skipLast);
+  const why = { ...(analysis.why || {}) };
+  if (needUp && hl.up) {
+    analysis.up = hl.up;
+    analysis.hlFallbackSupport = true;
+    why.support = null;
+  }
+  if (needDown && hl.down) {
+    analysis.down = hl.down;
+    analysis.hlFallbackResistance = true;
+    why.resistance = null;
+  }
+  if (!analysis.window && hl.window) analysis.window = hl.window;
+  analysis.why = why;
+  return analysis;
+}
+
+function packHlLevel(fit, kind, idx, lookback) {
+  const px = kind === "support" ? fit[idx].l : fit[idx].h;
+  const line = { m: 0, b: px };
+  const resistance = kind === "resistance";
+  const br = pierceCounts(fit, line, resistance, idx + 1, fit.length - 1);
+  const packed = packLine(fit, line, kind, [idx], br.bodyBreaks, br.wickBreaks, lookback, true);
+  packed.label = kind === "support" ? "200低" : "200高";
+  packed.type = kind === "support" ? "hlLow" : "hlHigh";
+  packed.drawFrom = idx;
+  packed.drawTo = fit.length - 1;
+  return packed;
+}
+
+function argHlExtreme(bars, from, to, kind) {
+  let i = from;
+  for (let j = from + 1; j < to; j++) {
+    if (kind === "low") {
+      if (bars[j].l <= bars[i].l) i = j;
+    } else if (bars[j].h >= bars[i].h) {
+      i = j;
+    }
+  }
+  return i;
+}
+
+/** 最新 20 根之前、200 根內的最高／最低，由該 K 畫水平線穿過這 20 根至右緣。 */
+function analyzeHl200(bars, skipLast = 0) {
+  const fit = lineFitBars(bars, skipLast);
+  const n = fit.length;
+  const structN = CFG.hlWindow || 200;
+  const freshN = CFG.hlFreshBars || 20;
+  const why = { support: null, resistance: null };
+  const structTo = n - freshN;
+  const structFrom = Math.max(0, structTo - structN);
+  const span = structTo - structFrom;
+  if (n < freshN + 20 || span < 20) {
+    const msg = "做線資料不足（突破前不足 20 根）";
+    return {
+      up: null,
+      down: null,
+      window: Math.max(0, span),
+      bars,
+      why: { support: `支撐不成線：${msg}`, resistance: `壓力不成線：${msg}` },
+      autoNegSlope: false
+    };
+  }
+  const hiI = argHlExtreme(fit, structFrom, structTo, "high");
+  const loI = argHlExtreme(fit, structFrom, structTo, "low");
+  return {
+    up: packHlLevel(fit, "support", loI, structN),
+    down: packHlLevel(fit, "resistance", hiI, structN),
+    window: structN,
+    bars,
+    why,
+    autoNegSlope: false
+  };
 }
 
 /* ========== Chart drawing ========== */
@@ -1824,15 +2158,18 @@ function fmtDate(ts) {
 }
 
 function lineColorOf(L, c) {
-  if (L.type === "creek") return c.creek;
-  if (L.type === "ice") return c.ice;
+  if (L.type === "creek" || L.type === "hlLow") return c.creek;
+  if (L.type === "ice" || L.type === "hlHigh") return c.ice;
   if (L.type === "uptrend") return c.tlUp;
   return c.tlDown;
 }
 
 function lineNameOf(L) {
+  if (L.label) return L.label;
   if (L.type === "creek") return "Creek";
   if (L.type === "ice") return "Ice";
+  if (L.type === "hlLow") return "200低";
+  if (L.type === "hlHigh") return "200高";
   if (L.type === "uptrend") return "趨勢線↑";
   return "趨勢線↓";
 }
@@ -2067,7 +2404,7 @@ function drawChart(canvas, bars, analysis, symbol, opts = {}) {
     ctx.strokeStyle = color;
     ctx.lineWidth = 1.75;
     ctx.setLineDash(
-      (L.type === "creek" || L.type === "ice") ? [7, 4] : []
+      (L.type === "creek" || L.type === "ice" || L.type === "hlLow" || L.type === "hlHigh") ? [7, 4] : []
     );
     ctx.beginPath();
     ctx.moveTo(x0, y0);
@@ -2233,8 +2570,8 @@ function legendHtml(analysis) {
   const add = (L) => {
     if (!L) return;
     const cls =
-      L.type === "creek" ? "c-creek" :
-      L.type === "ice" ? "c-ice" :
+      L.type === "creek" || L.type === "hlLow" ? "c-creek" :
+      L.type === "ice" || L.type === "hlHigh" ? "c-ice" :
       L.type === "uptrend" ? "c-up" : "c-down";
     const name = L.label;
     parts.push(
@@ -2253,6 +2590,12 @@ function legendHtml(analysis) {
   if (!analysis?.down) addWhy(analysis?.why?.resistance);
   if (analysis?.autoNegSlope) {
     parts.push(`<span class="lg is-why"><b>斜率可負</b><em>不成線時自動開啟</em></span>`);
+  }
+  if (analysis?.hlFallbackSupport || analysis?.hlFallbackResistance) {
+    const bits = [];
+    if (analysis.hlFallbackSupport) bits.push("支撐");
+    if (analysis.hlFallbackResistance) bits.push("壓力");
+    parts.push(`<span class="lg is-why"><b>200高低</b><em>${bits.join("／")}趨勢線不成線，改畫水平 200 高／低</em></span>`);
   }
   if (!parts.length) {
     parts.push("<span class=\"lg is-why\"><b>不成線</b><em>此視窗未能形成有效四點趨勢線</em></span>");
@@ -2314,6 +2657,11 @@ function setViewerTitle(title) {
   if (!same) replayAnim(block, "is-swap");
 }
 
+function syncPinnedViewer() {
+  const pin = state.view === "single" && state.results.some(r => r.bars);
+  document.body.classList.toggle("is-single", pin);
+}
+
 function scrollPageTop() {
   const stage = document.querySelector(".viewer-stage");
   if (stage) stage.scrollTop = 0;
@@ -2360,72 +2708,56 @@ function setProgress(done, total) {
   $("statusCount").textContent = total ? `${done} / ${total}` : "";
 }
 
-/** 近 lookback 根：突破／收回／觸碰（突破 = 實體完全穿越；收回 = 實體跌破後，之後有一根實體完全回到線內） */
-function recentLineEvents(row, lookback = 5) {
+function lineSignalLookback(L) {
+  return isHlLine(L) ? (CFG.hlFreshBars || 20) : 5;
+}
+
+function scanLineEvents(bars, lines, end, lookback) {
+  let touch = false;
+  let breakout = false;
+  let reclaim = false;
+  for (const L of lines) {
+    if (!L?.line || isHlLine(L)) continue;
+    const lb = lookback != null ? lookback : lineSignalLookback(L);
+    const from = Math.max(0, end - lb);
+    if (from >= end) continue;
+    const resistance = L.kind === "resistance";
+    let bodyBrokeAt = -1;
+    for (let i = from; i < end; i++) {
+      const y = yAt(L.line, i);
+      const bar = bars[i];
+      const closeBrk = closeCross(bar, y, resistance);
+      const wickBrk = wickOnlyCross(bar, y, resistance);
+      if (closeBrk) breakout = true;
+      if (closeBrk && bodyBrokeAt < 0) bodyBrokeAt = i;
+      else if (!closeBrk && !wickBrk && isTouchBar(bar, y, resistance)) touch = true;
+      if (bodyBrokeAt >= 0 && i > bodyBrokeAt && closeHeld(bar, y, resistance)) reclaim = true;
+    }
+  }
+  if (reclaim || breakout) touch = false;
+  return { touch, breakout, reclaim };
+}
+
+/** 近 lookback 根：突破／收回／觸碰只看趨勢線（不含 200 高／低）。
+ *  突破 = 收盤穿越；收回 = 收盤跌破後，之後有一根收盤回到持有側。預設近 5 根。 */
+function recentLineEvents(row, lookback) {
   const analysis = rowAnalysis(row);
   if (!row?.bars?.length || !analysis) return { touch: false, breakout: false, reclaim: false };
   const bars = row.bars;
-  const n = bars.length;
-  const skip = state.ignoreLastBars | 0;
-  const end = Math.max(0, n - skip);
-  const from = Math.max(0, end - lookback);
-  if (from >= end) return { touch: false, breakout: false, reclaim: false };
-  let touch = false;
-  let breakout = false;
-  let reclaim = false;
-  const lines = [analysis.up, analysis.down].filter(Boolean);
-  for (const L of lines) {
-    if (!L.line) continue;
-    const resistance = L.kind === "resistance";
-    let bodyBrokeAt = -1;
-    for (let i = from; i < end; i++) {
-      const y = yAt(L.line, i);
-      const bar = bars[i];
-      const bodyBrk = bodyFullCross(bar, y, resistance);
-      const wickBrk = wickOnlyCross(bar, y, resistance);
-      if (bodyBrk) breakout = true;
-      if (bodyBrk && bodyBrokeAt < 0) bodyBrokeAt = i;
-      else if (!bodyBrk && !wickBrk && isTouchBar(bar, y, resistance)) touch = true;
-      if (bodyBrokeAt >= 0 && i > bodyBrokeAt && bodyFullyHeld(bar, y, resistance)) reclaim = true;
-    }
-  }
-  if (reclaim || breakout) touch = false;
-  return { touch, breakout, reclaim };
+  const end = Math.max(0, bars.length - (state.ignoreLastBars | 0));
+  return scanLineEvents(bars, [analysis.up, analysis.down], end, lookback);
 }
 
-function recentLineEventsAt(row, skip, lookback = 5) {
+function recentLineEventsAt(row, skip, lookback) {
   const analysis = rowAnalysis(row, skip);
   if (!row?.bars?.length || !analysis) return { touch: false, breakout: false, reclaim: false };
   const bars = row.bars;
-  const n = bars.length;
-  const end = Math.max(0, n - (skip | 0));
-  const from = Math.max(0, end - lookback);
-  if (from >= end) return { touch: false, breakout: false, reclaim: false };
-  let touch = false;
-  let breakout = false;
-  let reclaim = false;
-  const lines = [analysis.up, analysis.down].filter(Boolean);
-  for (const L of lines) {
-    if (!L.line) continue;
-    const resistance = L.kind === "resistance";
-    let bodyBrokeAt = -1;
-    for (let i = from; i < end; i++) {
-      const y = yAt(L.line, i);
-      const bar = bars[i];
-      const bodyBrk = bodyFullCross(bar, y, resistance);
-      const wickBrk = wickOnlyCross(bar, y, resistance);
-      if (bodyBrk) breakout = true;
-      if (bodyBrk && bodyBrokeAt < 0) bodyBrokeAt = i;
-      else if (!bodyBrk && !wickBrk && isTouchBar(bar, y, resistance)) touch = true;
-      if (bodyBrokeAt >= 0 && i > bodyBrokeAt && bodyFullyHeld(bar, y, resistance)) reclaim = true;
-    }
-  }
-  if (reclaim || breakout) touch = false;
-  return { touch, breakout, reclaim };
+  const end = Math.max(0, bars.length - (skip | 0));
+  return scanLineEvents(bars, [analysis.up, analysis.down], end, lookback);
 }
 
 function casesKey() {
-  return state.allowNegSlope ? "1" : "0";
+  return `trend-hl:${state.allowNegSlope ? "1" : "0"}`;
 }
 
 function collectSignalCases(row) {
@@ -2553,12 +2885,12 @@ function toggleFilterFromTag(kind, e) {
   applyFilters({ popKey: kind });
 }
 
-function addFilterTag(box, kind, label, cls) {
+function addFilterTag(box, kind, label, cls, opts = {}) {
   const t = document.createElement("span");
   t.className = "tag " + cls + (state.filters[kind] ? " is-filter" : "");
   t.textContent = label;
   t.title = "篩選" + label;
-  t.onclick = (e) => toggleFilterFromTag(kind, e);
+  if (!opts.plain) t.onclick = (e) => toggleFilterFromTag(kind, e);
   box.appendChild(t);
 }
 
@@ -2567,6 +2899,86 @@ function caseMatchesFilter(c) {
   if (!win) return true;
   if (c.skip < win.lo || c.skip > win.hi) return false;
   return caseKindHit(c, kindWanted());
+}
+
+function appendSignalCase(box, row, c, opts = {}) {
+  const el = document.createElement("button");
+  el.type = "button";
+  const on = caseIsOn(row, c.skip);
+  el.className = "signal-case" + (on ? " is-on" : "");
+  el.setAttribute("aria-pressed", on ? "true" : "false");
+  const skipLabel = c.skip ? `忽略${c.skip}` : "不忽略";
+  const kindLabel = opts.kindLabel || "";
+  el.title = on ? "再點一次取消套用" : "套用此忽略";
+  el.setAttribute("aria-label", kindLabel ? `${skipLabel} · ${kindLabel}` : skipLabel);
+  const skipEl = document.createElement("span");
+  skipEl.className = "skip";
+  skipEl.textContent = opts.grouped ? (c.skip ? String(c.skip) : "0") : skipLabel;
+  el.appendChild(skipEl);
+  if (!opts.grouped) {
+    const tags = document.createElement("span");
+    tags.className = "tags";
+    if (c.reclaim) addFilterTag(tags, "reclaim", "收回", "is-reclaim", { plain: true });
+    if (c.breakout) addFilterTag(tags, "breakout", "突破", "is-break", { plain: true });
+    el.appendChild(tags);
+  }
+  el.onclick = (e) => {
+    if (opts.stop) e.stopPropagation();
+    applySignalCase(row, c.skip);
+  };
+  box.appendChild(el);
+}
+
+function bindPastSignals(wrap, list, row, opts = {}) {
+  const idleText = "點擊載入";
+  const emptyText = opts.compact ? "無突破／收回" : "忽略 0–20 根下沒有突破／收回";
+  const fill = () => {
+    wrap.dataset.loaded = "1";
+    wrap.classList.remove("is-idle");
+    wrap.removeAttribute("role");
+    wrap.removeAttribute("tabindex");
+    wrap.title = "";
+    if (row?.symbol) state.pastOpen[row.symbol] = true;
+    if (!fillSignalCases(list, row, opts)) {
+      const p = document.createElement("p");
+      p.className = "case-empty";
+      p.textContent = emptyText;
+      list.appendChild(p);
+    }
+  };
+  const onOpen = (e) => {
+    if (wrap.dataset.loaded === "1") return;
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    fill();
+  };
+  list.innerHTML = "";
+  wrap.onclick = (e) => {
+    e.stopPropagation();
+    onOpen(e);
+  };
+  wrap.onkeydown = (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    if (wrap.dataset.loaded === "1") return;
+    e.preventDefault();
+    e.stopPropagation();
+    onOpen(e);
+  };
+  if (row?.symbol && state.pastOpen[row.symbol]) {
+    fill();
+    return;
+  }
+  wrap.dataset.loaded = "0";
+  wrap.classList.add("is-idle");
+  wrap.setAttribute("role", "button");
+  wrap.tabIndex = 0;
+  wrap.title = idleText;
+  const hint = document.createElement("p");
+  hint.className = "case-empty";
+  hint.textContent = idleText;
+  list.appendChild(hint);
 }
 
 function fillSignalCases(box, row, opts = {}) {
@@ -2590,35 +3002,33 @@ function fillSignalCases(box, row, opts = {}) {
     }
     return false;
   }
-  for (const c of cases) {
-    const el = document.createElement("button");
-    el.type = "button";
-    const on = caseIsOn(row, c.skip);
-    el.className = "signal-case" + (on ? " is-on" : "");
-    el.setAttribute("aria-pressed", on ? "true" : "false");
-    el.title = on ? "再點一次取消套用" : "套用此忽略";
-    const skipEl = document.createElement("span");
-    skipEl.className = "skip";
-    skipEl.textContent = c.skip ? `忽略${c.skip}` : "不忽略";
-    const tags = document.createElement("span");
-    tags.className = "tags";
-    if (c.reclaim) addFilterTag(tags, "reclaim", "收回", "is-reclaim");
-    if (c.breakout) addFilterTag(tags, "breakout", "突破", "is-break");
-    el.appendChild(skipEl);
-    el.appendChild(tags);
-    el.onclick = (e) => {
-      if (opts.stop) e.stopPropagation();
-      applySignalCase(row, c.skip);
-    };
-    box.appendChild(el);
+  if (opts.groupByKind) {
+    const groups = [
+      { label: "收回", cls: "is-reclaim", list: cases.filter(c => c.reclaim) },
+      { label: "突破", cls: "is-break", list: cases.filter(c => c.breakout) }
+    ];
+    for (const g of groups) {
+      if (!g.list.length) continue;
+      const rowEl = document.createElement("div");
+      rowEl.className = "signal-case-group";
+      const kind = document.createElement("span");
+      kind.className = "signal-case-kind " + g.cls;
+      kind.textContent = g.label;
+      rowEl.appendChild(kind);
+      for (const c of g.list) appendSignalCase(rowEl, row, c, { ...opts, grouped: true, kindLabel: g.label });
+      box.appendChild(rowEl);
+    }
+    return true;
   }
+  for (const c of cases) appendSignalCase(box, row, c, opts);
   return true;
 }
 
 function renderSignalCases(row) {
   const box = $("signalCaseList");
-  if (!box) return;
-  fillSignalCases(box, row);
+  const wrap = $("signalCases");
+  if (!box || !wrap) return;
+  bindPastSignals(wrap, box, row, { groupByKind: true });
 }
 
 function anyFilterOn() {
@@ -2649,8 +3059,40 @@ function matchesFilters(row) {
   return want.some(Boolean);
 }
 
+function signalBarIndex(row) {
+  if (!row?.bars?.length) return -1;
+  return row.bars.length - 1 - (state.ignoreLastBars | 0);
+}
+
+/** 視窗最後一根相對前一根收盤的漲跌幅（%）；忽略最新 N 根時改看留下的最後一根 */
+function rowPctChange(row) {
+  const i = signalBarIndex(row);
+  if (i < 1) return null;
+  const prev = row.bars[i - 1]?.c;
+  const cur = row.bars[i]?.c;
+  if (!(prev > 0) || cur == null || !Number.isFinite(prev) || !Number.isFinite(cur)) return null;
+  return ((cur - prev) / prev) * 100;
+}
+
+function formatPctChange(pct) {
+  if (pct == null || !Number.isFinite(pct)) return "—";
+  const abs = Math.abs(pct);
+  const n = abs >= 10 ? abs.toFixed(1) : abs.toFixed(2);
+  return `${pct > 0 ? "+" : pct < 0 ? "−" : ""}${n}%`;
+}
+
 function filteredResults() {
-  return state.results.filter(matchesFilters);
+  const rows = state.results.filter(matchesFilters);
+  const dir = state.sortChg | 0;
+  if (!dir) return rows;
+  return rows.slice().sort((a, b) => {
+    const pa = rowPctChange(a);
+    const pb = rowPctChange(b);
+    if (pa == null && pb == null) return 0;
+    if (pa == null) return 1;
+    if (pb == null) return -1;
+    return (pb - pa) * dir;
+  });
 }
 
 function syncFilterChips(opts = {}) {
@@ -2694,10 +3136,24 @@ function syncFilterChips(opts = {}) {
     skipAlso.setAttribute("aria-pressed", on ? "true" : "false");
     if (opts.popKey === "filterSkip") replayAnim(skipAlso, "is-pop");
   }
+  const chgBtn = $("filterChgRank");
+  if (chgBtn) {
+    const dir = state.sortChg | 0;
+    chgBtn.classList.toggle("active", dir !== 0);
+    chgBtn.setAttribute("aria-pressed", dir !== 0 ? "true" : "false");
+    chgBtn.textContent = dir > 0 ? "漲→跌" : dir < 0 ? "跌→漲" : "漲跌幅";
+    chgBtn.title = dir > 0
+      ? "依漲跌幅由高到低；再點改由低到高"
+      : dir < 0
+        ? "依漲跌幅由低到高；再點取消排序"
+        : "依當日收盤漲跌幅排序：點一下由高到低，再點由低到高";
+    if (opts.popKey === "chgRank") replayAnim(chgBtn, "is-pop");
+  }
   const negSlope = $("filterNegSlope");
   if (negSlope) {
     const autoOn = currentAutoNegSlope();
     const on = !!state.allowNegSlope || autoOn;
+    negSlope.disabled = false;
     negSlope.classList.toggle("active", on);
     negSlope.setAttribute("aria-pressed", on ? "true" : "false");
     negSlope.title = autoOn && !state.allowNegSlope
@@ -2718,7 +3174,8 @@ function syncFilterChips(opts = {}) {
       ? `略過最新 ${state.ignoreLastBars} 根${state.filterSkip ? "（篩選忽略）" : ""} · `
       : "";
     const slope = state.allowNegSlope ? "斜率可負 · " : "";
-    const mode = skip + slope;
+    const rank = state.sortChg > 0 ? "漲跌幅高→低 · " : state.sortChg < 0 ? "漲跌幅低→高 · " : "";
+    const mode = skip + slope + rank;
     meta.innerHTML = tags.length
       ? `${mode}篩選 <strong>${tags.join(" + ")}</strong> · <strong>${n}</strong> / ${ok} 檔`
       : `${mode}顯示全部 · <strong>${ok}</strong> 檔`;
@@ -2768,9 +3225,10 @@ function renderList(opts = {}) {
     if (state.filters.touch) tags.push("觸碰");
     if (state.filters.past) tags.push("過去訊號");
     const n = filtered.filter(r => r.bars).length;
+    const rank = state.sortChg > 0 ? "漲跌幅高→低 · " : state.sortChg < 0 ? "漲跌幅低→高 · " : "";
     meta.innerHTML = tags.length
-      ? `篩選 <strong>${tags.join(" + ")}</strong> · <strong>${n}</strong> / ${ok} 檔`
-      : `顯示全部 · <strong>${ok}</strong> 檔`;
+      ? `${rank}篩選 <strong>${tags.join(" + ")}</strong> · <strong>${n}</strong> / ${ok} 檔`
+      : `${rank}顯示全部 · <strong>${ok}</strong> 檔`;
   }
   const listCount = $("listCount");
   if (listCount) {
@@ -2874,7 +3332,7 @@ function rowAnalysis(row, skipOverride) {
     ? (skipOverride | 0)
     : (state.filterSkip ? (state.ignoreLastBars | 0) : 0);
   const recent = recentTouchN();
-  const key = skip + ":" + recent + ":" + (state.allowNegSlope ? "1" : "0");
+  const key = "auto:" + skip + ":" + recent + ":" + (state.allowNegSlope ? "1" : "0");
   if (!row._skipBy) row._skipBy = {};
   if (!row._skipBy[key]) {
     row._skipBy[key] = analyzeSymbol(row.bars, "auto", skip);
@@ -2882,13 +3340,15 @@ function rowAnalysis(row, skipOverride) {
   return row._skipBy[key];
 }
 
-function analyzeRow(symbol, fullBars, dateStr) {
-  const bars = barsAsOf(fullBars, dateStr);
+function analyzeRow(symbol, fullBars, dateStr, indexes) {
+  const crypto = isCryptoSymbol(symbol, indexes);
+  const bars = barsAsOf(fullBars, dateStr).map(b => compactBar(b, crypto));
   if (bars.length < 50) throw new Error("該日期前資料不足");
   const analysis = analyzeSymbol(bars, "auto");
   if (analysis.up) analysis.up.windowSize = analysis.up.windowSize || analysis.window;
   if (analysis.down) analysis.down.windowSize = analysis.down.windowSize || analysis.window;
-  return { symbol, bars, analysis };
+  const trimmed = trimBarsForPack(bars, analysis, null, crypto);
+  return { symbol, bars: trimmed.bars, analysis: trimmed.analysis };
 }
 
 const CHART_ZOOM_MIN = 20;
@@ -2929,6 +3389,7 @@ function redrawMainChart(row) {
 
 function showSingle(r, opts = {}) {
   state.view = "single";
+  syncPinnedViewer();
   showPane("singleView");
   if (opts.pickFirstPast && r?.symbol) delete state.casePick[r.symbol];
   adoptCaseSkip(r);
@@ -3014,12 +3475,7 @@ function renderPack() {
     const pastList = document.createElement("div");
     pastBox.appendChild(pastHead);
     pastBox.appendChild(pastList);
-    if (!fillSignalCases(pastList, r, { compact: true, stop: true })) {
-      const p = document.createElement("p");
-      p.className = "case-empty";
-      p.textContent = "無突破／收回";
-      pastList.appendChild(p);
-    }
+    bindPastSignals(pastBox, pastList, r, { compact: true, stop: true, groupByKind: true });
     card.appendChild(pastBox);
     card.tabIndex = 0;
     card.onclick = () => {
@@ -3052,6 +3508,7 @@ function renderPack() {
 function setView(v) {
   if (v === "empty") {
     state.view = "single";
+    syncPinnedViewer();
     showPane("emptyHint");
     $("btnSingle")?.classList.remove("active");
     $("btnPack")?.classList.remove("active");
@@ -3059,6 +3516,7 @@ function setView(v) {
     return;
   }
   state.view = v;
+  syncPinnedViewer();
   const has = state.results.some(r => r.bars);
   const btnS = $("btnSingle");
   const btnP = $("btnPack");
@@ -3108,16 +3566,17 @@ function buildPackPayload(dateStr) {
       if (r.error || !r.bars) {
         return { symbol: r.symbol, error: r.error || "no data", index: r.index, indexes: r.indexes };
       }
+      const trimmed = trimBarsForPack(r.bars, r.analysis, null, isCryptoSymbol(r.symbol, r.indexes));
       return {
         symbol: r.symbol,
         index: r.index,
         indexes: r.indexes,
-        bars: r.bars,
+        bars: trimmed.bars,
         analysis: {
-          window: r.analysis.window,
-          up: r.analysis.up || null,
-          down: r.analysis.down || null,
-          why: r.analysis.why || null
+          window: trimmed.analysis?.window,
+          up: trimmed.analysis?.up || null,
+          down: trimmed.analysis?.down || null,
+          why: trimmed.analysis?.why || null
         }
       };
     })
@@ -3185,7 +3644,8 @@ async function savePack(dateStr) {
     const json = await res.json();
     if (!res.ok || json.error) throw new Error(json.error || ("HTTP " + res.status));
     await refreshSavedPacks(d);
-    setStatusText(`已保存 ${d} · ${payload.count} 檔`);
+    const files = (json.files || []).join("、") || `${d} 分指數檔`;
+    setStatusText(`已保存 ${files} · ${payload.count} 檔`);
     return true;
   } catch (e) {
     setStatusText(`保存失敗：${e.message || e}`);
@@ -3283,6 +3743,7 @@ async function openPack(dateStr) {
       syncIndexUi();
     }
     state.results = (json.results || []).map(r => mapPackRow(r, json));
+    state.pastOpen = {};
     state.selected = filteredResults().find(r => r.bars)?.symbol
       || state.results.find(r => r.bars)?.symbol || null;
     state.cache = {};
@@ -3325,10 +3786,11 @@ async function rebuildForDate(dateStr) {
   }
   state.results = [];
   state.selected = null;
+  state.pastOpen = {};
   setStatusText(`重算 ${dateStr} Chartpack…`);
   for (const sym of syms) {
     try {
-      const row = analyzeRow(sym, state.cache[sym], dateStr);
+      const row = analyzeRow(sym, state.cache[sym], dateStr, prevIdx[sym]);
       if (prevIdx[sym]) row.indexes = prevIdx[sym];
       state.results.push(row);
     } catch (e) {
@@ -3351,6 +3813,7 @@ async function runScan() {
   state.results = [];
   state.selected = null;
   state.cache = {};
+  state.pastOpen = {};
   document.body.classList.add("is-scanning");
   $("btnScan").disabled = true;
   $("btnScan").classList.add("is-busy");
@@ -3361,7 +3824,7 @@ async function runScan() {
   $("resultList").innerHTML = "";
   $("packView").innerHTML = "";
   showPane("emptyHint");
-  setViewerTitle("掃描中", "分析 NDX100 · DJI30 · CRYPTO30 日線…");
+  setViewerTitle("掃描中", "分析 NDX100 · DJI30 · CRYPTO10 日線…");
   if ($("listCount")) {
     $("listCount").textContent = "掃描中…";
     replayAnim($("listCount"), "is-swap");
@@ -3396,8 +3859,9 @@ async function runScan() {
     try {
       const full = await fetchDailyBars(sym);
       state.cache[sym] = full;
-      const row = analyzeRow(sym, full, dateStr);
-      row.indexes = membership.get(sym) || [state.index];
+      const idxs = membership.get(sym) || [state.index];
+      const row = analyzeRow(sym, full, dateStr, idxs);
+      row.indexes = idxs;
       state.results.push(row);
       // 掃描中先顯示單圖，完成後切 Chartpack
       if (!state.selected) {
@@ -3415,7 +3879,6 @@ async function runScan() {
     done++;
     setProgress(done, total);
     renderList();
-    await new Promise(r => setTimeout(r, 120));
   }
 
   document.body.classList.remove("is-scanning");
@@ -3490,6 +3953,11 @@ $("filterTouch").onclick = () => {
 $("filterPast").onclick = () => {
   state.filters.past = !state.filters.past;
   applyFilters({ popKey: "past" });
+};
+$("filterChgRank").onclick = () => {
+  const cur = state.sortChg | 0;
+  state.sortChg = cur === 0 ? 1 : cur === 1 ? -1 : 0;
+  applyFilters({ popKey: "chgRank" });
 };
 syncFilterChips();
 function applyLineMode(pop) {
