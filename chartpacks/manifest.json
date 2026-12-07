@@ -2,6 +2,27 @@
   "packs": [
     {
       "index": "ndx100",
+      "date": "2026-12-07",
+      "file": "ndx100-2026-12-07.json",
+      "label": "NDX100",
+      "count": 101
+    },
+    {
+      "index": "dji30",
+      "date": "2026-12-07",
+      "file": "dji30-2026-12-07.json",
+      "label": "DJI30",
+      "count": 30
+    },
+    {
+      "index": "crypto30",
+      "date": "2026-12-07",
+      "file": "crypto30-2026-12-07.json",
+      "label": "CRYPTO10",
+      "count": 0
+    },
+    {
+      "index": "ndx100",
       "date": "2026-12-06",
       "file": "ndx100-2026-12-06.json",
       "label": "NDX100",
