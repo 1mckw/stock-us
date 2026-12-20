@@ -41,6 +41,7 @@ PIVOT_LEFT = 3
 PIVOT_RIGHT = 3
 MIN_ANCHOR_GAP = 5
 TOUCH_TOL_PCT = 0.0045
+BREAK_TOL_PCT = 0.015
 TOUCH_MERGE_BARS = 5
 MAX_TOUCH_GAP_BARS = 120
 RECENT_TOUCH_BARS = 60
@@ -235,8 +236,18 @@ def _tol(lp):
 
 
 def is_touch_bar(bar, lp, resistance):
+    """Wick tip within 0.45%, or the tip has crossed farther while the body stays inside that band."""
+    tol = _tol(lp)
     wick = bar["h"] if resistance else bar["l"]
-    return abs(wick - lp) <= _tol(lp)
+    if abs(wick - lp) <= tol:
+        return True
+    if body_full_cross(bar, lp, resistance):
+        return False
+    if bar["h"] < lp - tol or bar["l"] > lp + tol:
+        return False
+    if resistance:
+        return body_top(bar) <= lp + tol
+    return body_bot(bar) >= lp - tol
 
 
 def body_full_cross(bar, lp, resistance):
@@ -261,8 +272,19 @@ def close_cross(bar, lp, resistance):
     return bar["c"] > lp if resistance else bar["c"] < lp
 
 
+def close_beyond_tol(bar, lp, resistance):
+    """突破：收盤超出趨勢線 1.5% 才算。以內的收盤改記觸碰。"""
+    tol = max(abs(lp) * BREAK_TOL_PCT, 1e-9)
+    return bar["c"] > lp + tol if resistance else bar["c"] < lp - tol
+
+
 def close_held(bar, lp, resistance):
     return bar["c"] < lp if resistance else bar["c"] > lp
+
+
+def bar_fully_held(bar, lp, resistance):
+    """整根 K（含影線）在持有側：壓力最高價在線下、支撐最低價在線上。"""
+    return bar["h"] < lp if resistance else bar["l"] > lp
 
 
 def _touch_clusters(indices):
@@ -324,16 +346,8 @@ def choose_touch_segment(indices, min_touches, recent_lo=None, bars=None, resist
 
 def collect_raw_touches(bars, line, resistance, start_i, end_i):
     hits = []
-    m = line["m"]
-    b0 = line["b"]
-    key = "h" if resistance else "l"
-    tol_pct = TOUCH_TOL_PCT
     for i in range(start_i, end_i + 1):
-        lp = m * i + b0
-        tol = abs(lp) * tol_pct
-        if tol < 1e-9:
-            tol = 1e-9
-        if abs(bars[i][key] - lp) <= tol:
+        if is_touch_bar(bars[i], y_at(line, i), resistance):
             hits.append(i)
     return hits
 
@@ -345,6 +359,8 @@ def pierce_counts(bars, line, resistance, start_i, end_i):
         bar = bars[i]
         if body_full_cross(bar, lp, resistance):
             body_n += 1
+        elif is_touch_bar(bar, lp, resistance):
+            continue
         elif wick_only_cross(bar, lp, resistance):
             wick_n += 1
     return body_n, wick_n
@@ -521,7 +537,7 @@ def collect_side_line(bars, lookback, kind, min_touches=None, require_recent=Tru
     return best, miss
 
 
-def analyze_symbol(bars, windows=None):
+def _analyze_once(bars, windows=None):
     windows = list(windows or WINDOWS)
     n = len(bars)
     found = {}
@@ -553,6 +569,45 @@ def analyze_symbol(bars, windows=None):
             why[kind] = format_why(kind, miss, windows_tried == 0)
     up = found.get("support")
     down = found.get("resistance")
+    used = None
+    for L in (up, down):
+        if L and L.get("windowSize"):
+            used = L["windowSize"] if used is None else max(used, L["windowSize"])
+    return {"up": up, "down": down, "window": used, "why": why}
+
+
+def _fit_key(L, skip):
+    return (len(L.get("touches") or []), len(L.get("pivots") or []), -int(skip))
+
+
+def analyze_symbol(bars, windows=None):
+    """Fit each side, then retry cutting the latest 1–10 bars. Prefer more touches, then more pivots, then fewer bars cut."""
+    best = {"support": None, "resistance": None}
+    why = {"support": None, "resistance": None}
+    for extra in range(11):
+        if len(bars) - extra < 80:
+            break
+        fit = bars if extra == 0 else bars[:-extra]
+        got = _analyze_once(fit, windows)
+        for kind, key in (("support", "up"), ("resistance", "down")):
+            L = got.get(key)
+            if not L:
+                if best[kind] is None:
+                    why[kind] = (got.get("why") or {}).get(kind)
+                continue
+            cand = (_fit_key(L, extra), extra, L)
+            prev = best[kind]
+            if prev is None or cand[0] > prev[0]:
+                best[kind] = cand
+    chosen = {}
+    for kind, key in (("support", "up"), ("resistance", "down")):
+        if not best[kind]:
+            chosen[key] = None
+            continue
+        L = dict(best[kind][2])
+        L["fitSkip"] = best[kind][1]
+        chosen[key] = L
+    up, down = chosen.get("up"), chosen.get("down")
     used = None
     for L in (up, down):
         if L and L.get("windowSize"):
@@ -607,6 +662,7 @@ def slim_line(L):
         "label": L.get("label"),
         "type": L.get("type"),
         "pivots": L.get("pivots"),
+        "fitSkip": L.get("fitSkip") or 0,
     }
 
 
@@ -682,14 +738,17 @@ def recent_signal(row: dict, lookback: int = TREND_SIGNAL_BARS) -> str:
             y = y_at(L["line"], i)
             bar = bars[i]
             close_brk = close_cross(bar, y, resistance)
+            beyond = close_beyond_tol(bar, y, resistance)
             wick_brk = wick_only_cross(bar, y, resistance)
-            if close_brk:
+            if beyond:
                 breakout = True
+            elif close_brk:
+                touch = True
             if close_brk and body_broke_at < 0:
                 body_broke_at = i
             elif not close_brk and not wick_brk and is_touch_bar(bar, y, resistance):
                 touch = True
-            if body_broke_at >= 0 and i > body_broke_at and close_held(bar, y, resistance):
+            if body_broke_at >= 0 and i > body_broke_at and bar_fully_held(bar, y, resistance):
                 reclaim = True
     if reclaim:
         return "收回"

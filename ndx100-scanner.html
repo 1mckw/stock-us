@@ -1207,8 +1207,8 @@
             <button type="button" class="filter-chip" id="filterIndexNdx" data-index="ndx100" aria-pressed="false">NDX100</button>
             <button type="button" class="filter-chip" id="filterIndexDji" data-index="dji30" aria-pressed="false">DJI30</button>
             <button type="button" class="filter-chip" id="filterIndexCrypto" data-index="crypto30" aria-pressed="false">CRYPTO10</button>
-            <button type="button" class="filter-chip" id="filterBreakout" data-filter="breakout" aria-pressed="false" title="趨勢線近 5 根收盤穿越。200 高低不計入。加上「過去訊號」則改看忽略 1–20 根">突破</button>
-            <button type="button" class="filter-chip" id="filterReclaim" data-filter="reclaim" aria-pressed="false" title="趨勢線近 5 根先收盤跌破再收回。200 高低不計入。加上「過去訊號」則改看忽略 1–20 根">收回</button>
+            <button type="button" class="filter-chip" id="filterBreakout" data-filter="breakout" aria-pressed="false" title="趨勢線近 5 根收盤超出線 1.5% 才算突破，誤差內算觸碰。200 高低不計入。加上「過去訊號」則改看忽略 1–20 根">突破</button>
+            <button type="button" class="filter-chip" id="filterReclaim" data-filter="reclaim" aria-pressed="false" title="趨勢線近 5 根先收盤跌破，之後有一根整根 K 回到持有側。200 高低不計入。加上「過去訊號」則改看忽略 1–20 根">收回</button>
             <button type="button" class="filter-chip" id="filterTouch" data-filter="touch" aria-pressed="false" title="趨勢線近 5 根觸碰。200 高低不計入">觸碰</button>
             <button type="button" class="filter-chip" id="filterPast" data-filter="past" aria-pressed="false" title="忽略 1–20 根內趨勢線曾出現突破或收回（不含 200 高低）；與突破／收回同時開時只看該種訊號">過去訊號</button>
           </div>
@@ -1317,6 +1317,7 @@ const CFG = {
   pivotLeft: 3,
   pivotRight: 3,
   touchTolPct: 0.0045,       // 0.45% of price
+  breakTolPct: 0.015,        // 突破要收盤超出線 1.5%；以內算觸碰
   touchMergeBars: 5,         // 相鄰 ≤5 根內的觸點合併為 1，留下該簇最高（壓力）或最低（支撐）
   maxTouchGapBars: 120,      // 相鄰觸點間隔不得超過 120 根 K
   recentTouchBars: 60,       // 至少一觸點須落在最新 60 根內（常開）
@@ -1329,8 +1330,8 @@ const CFG = {
   skipLastBarsMax: 20,
   chartWindow: 400, // 圖表預覽預設顯示最近 400 根
   packBarsMax: 1000, // Chartpack／掃描結果最多留最近 1000 根
-  chartRightPadBars: 50, // 單圖視窗右緣預留空白（根）
-  packRightPadBars: 50, // Chartpack 最新 K 右側空白（根）
+  chartRightPadBars: 80, // 單圖視窗右緣預留空白（根）
+  packRightPadBars: 80, // Chartpack 最新 K 右側空白（根）
   colors: {
     bg: "#0e0f12",
     grid: "#20232a",
@@ -1775,8 +1776,12 @@ function lineTol(lp) {
 }
 
 function isTouchBar(bar, lp, resistance) {
+  const tol = lineTol(lp);
   const wick = resistance ? bar.h : bar.l;
-  return Math.abs(wick - lp) <= lineTol(lp);
+  if (Math.abs(wick - lp) <= tol) return true;
+  if (bodyFullCross(bar, lp, resistance)) return false;
+  if (bar.h < lp - tol || bar.l > lp + tol) return false;
+  return resistance ? bodyTop(bar) <= lp + tol : bodyBot(bar) >= lp - tol;
 }
 
 function bodyFullCross(bar, lp, resistance) {
@@ -1786,6 +1791,12 @@ function bodyFullCross(bar, lp, resistance) {
 /** 收盤在穿越側：支撐收在線下、壓力收在線上 */
 function closeCross(bar, lp, resistance) {
   return resistance ? bar.c > lp : bar.c < lp;
+}
+
+/** 突破：收盤超出趨勢線 1.5% 才算。以內的收盤改記觸碰。 */
+function closeBeyondTol(bar, lp, resistance) {
+  const tol = Math.max(Math.abs(lp) * CFG.breakTolPct, 1e-9);
+  return resistance ? bar.c > lp + tol : bar.c < lp - tol;
 }
 
 /** 收盤在持有側：支撐收在線上、壓力收在線下 */
@@ -1800,9 +1811,9 @@ function wickOnlyCross(bar, lp, resistance) {
     : bar.l < lp && bodyBot(bar) >= lp;
 }
 
-/** 整根實體在持有側：支撐實體完全在線上、壓力實體完全在線下 */
-function bodyFullyHeld(bar, lp, resistance) {
-  return resistance ? bodyTop(bar) < lp : bodyBot(bar) > lp;
+/** 整根 K（含影線）在持有側：壓力最高價在線下、支撐最低價在線上 */
+function barFullyHeld(bar, lp, resistance) {
+  return resistance ? bar.h < lp : bar.l > lp;
 }
 
 function touchClusters(indices) {
@@ -1873,15 +1884,8 @@ function chooseTouchSegment(indices, minTouches, recentLo, bars, resistance) {
 
 function collectRawTouches(bars, line, resistance, startI, endI) {
   const hits = [];
-  const m = line.m;
-  const b = line.b;
-  const tolPct = CFG.touchTolPct;
   for (let i = startI; i <= endI; i++) {
-    const lp = m * i + b;
-    const wick = resistance ? bars[i].h : bars[i].l;
-    let tol = Math.abs(lp) * tolPct;
-    if (tol < 1e-9) tol = 1e-9;
-    if (Math.abs(wick - lp) <= tol) hits.push(i);
+    if (isTouchBar(bars[i], yAt(line, i), resistance)) hits.push(i);
   }
   return hits;
 }
@@ -1892,6 +1896,7 @@ function pierceCounts(bars, line, resistance, startI, endI) {
     const lp = yAt(line, i);
     const bar = bars[i];
     if (bodyFullCross(bar, lp, resistance)) bodyN++;
+    else if (isTouchBar(bar, lp, resistance)) continue;
     else if (wickOnlyCross(bar, lp, resistance)) wickN++;
   }
   return { bodyBreaks: bodyN, wickBreaks: wickN };
@@ -2079,7 +2084,60 @@ function lineFitBars(bars, skip) {
   return bars.slice(0, cut);
 }
 
+function fitRank(L) {
+  return [(L.touches || []).length, (L.pivots || []).length];
+}
+
+function betterFit(a, b) {
+  const sa = fitRank(a.line);
+  const sb = fitRank(b.line);
+  if (sa[0] !== sb[0]) return sa[0] > sb[0];
+  if (sa[1] !== sb[1]) return sa[1] > sb[1];
+  return a.skip < b.skip;
+}
+
 function analyzeSymbol(bars, mode, skipLast = 0, fitOpts = {}) {
+  if (fitOpts._skipScan) return analyzeFitted(bars, mode, skipLast, fitOpts);
+  const base = skipLast | 0;
+  let bestUp = null;
+  let bestDown = null;
+  const why = { support: null, resistance: null };
+  for (let extra = 0; extra <= 10; extra++) {
+    if (bars.length - (base + extra) < 80) break;
+    const got = analyzeFitted(bars, mode, base + extra, { ...fitOpts, _skipScan: true, _noRetry: true });
+    const up = got.up && !isHlLine(got.up) ? got.up : null;
+    const down = got.down && !isHlLine(got.down) ? got.down : null;
+    if (up) {
+      const cand = { line: up, skip: extra };
+      if (!bestUp || betterFit(cand, bestUp)) bestUp = cand;
+    } else if (!bestUp) why.support = got.why?.support || null;
+    if (down) {
+      const cand = { line: down, skip: extra };
+      if (!bestDown || betterFit(cand, bestDown)) bestDown = cand;
+    } else if (!bestDown) why.resistance = got.why?.resistance || null;
+  }
+  if (bestUp) bestUp.line.fitSkip = bestUp.skip;
+  if (bestDown) bestDown.line.fitSkip = bestDown.skip;
+  let up = bestUp ? bestUp.line : null;
+  let down = bestDown ? bestDown.line : null;
+  let autoNegSlope = false;
+  const allowNeg = fitOpts.allowNegSlope != null ? !!fitOpts.allowNegSlope : !!state.allowNegSlope;
+  if (!allowNeg && !fitOpts._noRetry && !up && !down) {
+    const retry = analyzeSymbol(bars, mode, skipLast, { allowNegSlope: true, _noRetry: true });
+    if (retry.up || retry.down) {
+      retry.autoNegSlope = true;
+      return fitOpts._noRetry ? retry : applyHlFallback(retry, bars, skipLast);
+    }
+  }
+  let usedWindow = null;
+  for (const L of [up, down]) {
+    if (L?.windowSize) usedWindow = usedWindow == null ? L.windowSize : Math.max(usedWindow, L.windowSize);
+  }
+  const result = { up, down, window: usedWindow, bars, why, autoNegSlope };
+  return fitOpts._noRetry ? result : applyHlFallback(result, bars, skipLast);
+}
+
+function analyzeFitted(bars, mode, skipLast = 0, fitOpts = {}) {
   const fit = lineFitBars(bars, skipLast);
   const windows = mode === "auto"
     ? CFG.windows
@@ -2450,6 +2508,81 @@ function drawChart(canvas, bars, analysis, symbol, opts = {}) {
   }
 
   /* trend lines and touches */
+  const placedSkipLabels = [];
+  const placeSkipLabel = (line, tw, th, preferBelow, absEnd) => {
+      const gap = 20;
+      const need = th + 8;
+    const step = Math.max(3, Math.round(n * 0.035));
+    for (let stepI = 0; stepI < 18; stepI++) {
+      const abs = absEnd - stepI * step;
+      if (abs < visFrom) break;
+      const slot = abs - start;
+      if (slot < 0 || slot >= n) continue;
+      const x = Math.min(left + pw - tw - 8, Math.max(left + 6, xAt(slot) - tw * 0.5));
+      const boxL = x - gap;
+      const boxR = x + tw + gap;
+      const blocked = [];
+      const cover = (a, b) => {
+        const t0 = Math.min(a, b) - gap;
+        const b0 = Math.max(a, b) + gap;
+        if (b0 > top && t0 < top + ph) blocked.push([Math.max(top, t0), Math.min(top + ph, b0)]);
+      };
+      const i0 = Math.max(0, Math.floor(((boxL - left) / pw) * n - 1) - 8);
+      const i1 = Math.min(n - 1, Math.ceil(((boxR - left) / pw) * n) + 8);
+      for (let i = i0; i <= i1; i++) {
+        const bar = bars[start + i];
+        if (!bar) continue;
+        const bx = xAt(i);
+        if (bx + candleW / 2 < boxL - 14 || bx - candleW / 2 > boxR + 14) continue;
+        cover(yPx(bar.h), yPx(bar.l));
+      }
+      for (const other of lineObjs) {
+        if (!other?.line) continue;
+        let loY = Infinity;
+        let hiY = -Infinity;
+        for (let s = 0; s < 8; s++) {
+          const sx = boxL + ((boxR - boxL) * s) / 7;
+          const ai = start + ((sx - left) / pw) * n - 0.5;
+          const ly = yPx(yAt(other.line, ai));
+          if (!Number.isFinite(ly)) continue;
+          loY = Math.min(loY, ly);
+          hiY = Math.max(hiY, ly);
+        }
+        if (loY <= hiY) cover(loY - 4, hiY + 4);
+      }
+      for (const prev of placedSkipLabels) {
+        if (boxR > prev.l && boxL < prev.r) cover(prev.t, prev.b);
+      }
+      blocked.sort((a, b) => a[0] - b[0]);
+      const merged = [];
+      for (const seg of blocked) {
+        const last = merged[merged.length - 1];
+        if (!last || seg[0] > last[1]) merged.push([seg[0], seg[1]]);
+        else last[1] = Math.max(last[1], seg[1]);
+      }
+      const free = [];
+      let cursor = top + 2;
+      const limit = top + ph - 2;
+      for (const seg of merged) {
+        if (seg[0] - cursor >= need) free.push([cursor, seg[0]]);
+        cursor = Math.max(cursor, seg[1]);
+      }
+      if (limit - cursor >= need) free.push([cursor, limit]);
+      if (!free.length) continue;
+      const yLine = yPx(yAt(line, abs));
+      let best = null;
+      for (const [a, b] of free) {
+        const below = (a + b) / 2 >= yLine;
+        const y = below ? a + th / 2 + 2 : b - th / 2 - 2;
+        if (y - th / 2 < a || y + th / 2 > b) continue;
+        const prefer = preferBelow ? below : !below;
+        const rank = (prefer ? 0 : 1) * 1000000 + Math.abs(y - yLine);
+        if (!best || rank < best.rank) best = { x, y, rank };
+      }
+      if (best) return best;
+    }
+    return null;
+  };
   for (const L of lineObjs) {
     const color = lineColorOf(L, c);
     const absFrom = L.drawFrom ?? L.touches?.[0] ?? start;
@@ -2482,7 +2615,7 @@ function drawChart(canvas, bars, analysis, symbol, opts = {}) {
       ctx.fill();
       ctx.stroke();
     }
-    const pivotR = compact ? 4.5 : 6.2;
+    const pivotR = compact ? 3 : 4;
     ctx.lineWidth = 1.5;
     ctx.strokeStyle = color;
     for (const pi of L.pivots || []) {
@@ -2499,6 +2632,25 @@ function drawChart(canvas, bars, analysis, symbol, opts = {}) {
       ctx.fillStyle = c.bg;
       ctx.fill();
       ctx.stroke();
+    }
+    const skipN = L.fitSkip | 0;
+    if (skipN > 0 && !isHlLine(L)) {
+      const text = `忽略${skipN}根`;
+      ctx.font = sans(compact ? 9 : 10.5, 600);
+      const tw = ctx.measureText(text).width;
+      const th = 16;
+      const absEnd = Math.min(L.drawTo ?? (visTo - 1), visTo - 1);
+      const spot = placeSkipLabel(L.line, tw, th, L.kind !== "resistance", absEnd);
+      if (spot) {
+        const { x, y } = spot;
+        ctx.fillStyle = "rgba(14,15,18,0.9)";
+        ctx.fillRect(x - 4, y - 8, tw + 8, th);
+        ctx.fillStyle = color;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(text, x, y);
+        placedSkipLabels.push({ l: x - 6, t: y - th / 2 - 4, r: x + tw + 6, b: y + th / 2 + 4 });
+      }
     }
   }
 
@@ -2577,7 +2729,7 @@ function legendHtml(analysis) {
       L.type === "uptrend" ? "c-up" : "c-down";
     const name = L.label;
     parts.push(
-      `<span class="lg ${cls}"><b>${name}</b><em>${L.touches.length} 觸點${L.pivots ? ` · 樞點 ${L.pivots.length}` : ""} · 實體 ${L.bodyBreaks} · 引線 ${L.wickBreaks ?? 0} · ${L.windowSize}K</em></span>`
+      `<span class="lg ${cls}"><b>${name}</b><em>${L.touches.length} 觸點${L.pivots ? ` · 樞點 ${L.pivots.length}` : ""}${L.fitSkip ? ` · 忽略${L.fitSkip}根` : ""} · 實體 ${L.bodyBreaks} · 引線 ${L.wickBreaks ?? 0} · ${L.windowSize}K</em></span>`
     );
   };
   const addWhy = (text) => {
@@ -2733,11 +2885,13 @@ function scanLineEvents(bars, lines, end, lookback) {
       const y = yAt(L.line, i);
       const bar = bars[i];
       const closeBrk = closeCross(bar, y, resistance);
+      const beyond = closeBeyondTol(bar, y, resistance);
       const wickBrk = wickOnlyCross(bar, y, resistance);
-      if (closeBrk) breakout = true;
+      if (beyond) breakout = true;
+      else if (closeBrk) touch = true;
       if (closeBrk && bodyBrokeAt < 0) bodyBrokeAt = i;
       else if (!closeBrk && !wickBrk && isTouchBar(bar, y, resistance)) touch = true;
-      if (bodyBrokeAt >= 0 && i > bodyBrokeAt && closeHeld(bar, y, resistance)) reclaim = true;
+      if (bodyBrokeAt >= 0 && i > bodyBrokeAt && barFullyHeld(bar, y, resistance)) reclaim = true;
     }
   }
   if (reclaim || breakout) touch = false;
@@ -2745,7 +2899,7 @@ function scanLineEvents(bars, lines, end, lookback) {
 }
 
 /** 近 lookback 根：突破／收回／觸碰只看趨勢線（不含 200 高／低）。
- *  突破 = 收盤穿越；收回 = 收盤跌破後，之後有一根收盤回到持有側。預設近 5 根。 */
+ *  突破 = 收盤超出線 1.5%；誤差內的收盤算觸碰。收回 = 收盤跌破後，之後有一根整根 K 回到持有側。預設近 5 根。 */
 function recentLineEvents(row, lookback) {
   const analysis = rowAnalysis(row);
   if (!row?.bars?.length || !analysis) return { touch: false, breakout: false, reclaim: false };
@@ -3680,6 +3834,57 @@ async function fetchPackJson(file) {
   return json;
 }
 
+async function fetchJsonProgress(url, onPct) {
+  const res = await fetch(url, { cache: "no-store" });
+  const report = (pct) => { if (onPct) onPct(Math.max(0, Math.min(100, pct))); };
+  if (!res.ok) return { ok: false, status: res.status, json: await res.json().catch(() => null) };
+  const total = Number(res.headers.get("content-length")) || 0;
+  if (!res.body || !total) {
+    let shown = 8;
+    report(shown);
+    const timer = setInterval(() => {
+      shown = Math.min(90, shown + Math.max(1, Math.round((90 - shown) * 0.08)));
+      report(shown);
+    }, 180);
+    try {
+      const json = await res.json();
+      report(100);
+      return { ok: true, status: res.status, json };
+    } finally {
+      clearInterval(timer);
+    }
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let got = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    got += value.length;
+    report(Math.min(99, Math.round((got / total) * 100)));
+  }
+  const buf = new Uint8Array(got);
+  let off = 0;
+  for (const chunk of chunks) {
+    buf.set(chunk, off);
+    off += chunk.length;
+  }
+  const json = JSON.parse(new TextDecoder().decode(buf));
+  report(100);
+  return { ok: true, status: res.status, json };
+}
+
+function setProgressPct(pct) {
+  const bar = $("progressBar");
+  const n = Math.max(0, Math.min(100, Math.round(pct)));
+  if (bar) {
+    bar.parentElement?.classList.remove("is-indet");
+    bar.style.width = n + "%";
+  }
+  $("statusCount").textContent = `載入 ${n}%`;
+}
+
 async function applyPackRows(rows, json) {
   const list = rows || [];
   const total = list.length;
@@ -3696,6 +3901,7 @@ async function applyPackRows(rows, json) {
   for (let i = 0; i < total; i += step) {
     for (const r of list.slice(i, i + step)) out.push(mapPackRow(r, json));
     setProgress(Math.min(i + step, total), total);
+    setProgressPct(total ? (Math.min(i + step, total) / total) * 100 : 0);
     await new Promise(resolve => requestAnimationFrame(resolve));
   }
   return out;
@@ -3709,16 +3915,23 @@ async function openPack(dateStr) {
   }
   document.body.classList.add("is-scanning");
   $("btnOpen").disabled = true;
-  setProgressIndeterminate(true);
+  setProgressPct(0);
   setStatusText(`開啟 ${d} Chartpack…`, { animate: false });
   try {
     let json = null;
     if (ON_PAGES) {
       if (state.index === "all") {
         const bySym = new Map();
-        for (const key of Object.keys(INDEXES)) {
-          const part = await fetchPackJson(`${key}-${d}.json`);
-          if (!part) continue;
+        const keys = Object.keys(INDEXES);
+        let doneFiles = 0;
+        for (const key of keys) {
+          const got = await fetchJsonProgress(packAsset(`${key}-${d}.json`), (pct) => {
+            setProgressPct(((doneFiles + pct / 100) / keys.length) * 100);
+          });
+          doneFiles += 1;
+          setProgressPct((doneFiles / keys.length) * 100);
+          const part = got.ok ? got.json : null;
+          if (!part || part.error) continue;
           json = json || part;
           for (const r of part.results || []) {
             const row = mapPackRow(r, part);
@@ -3736,11 +3949,11 @@ async function openPack(dateStr) {
             }
           }
         }
-        const fallback = json ? null : await fetchPackJson(`${d}.json`);
-        if (fallback) {
-          json = fallback;
-          for (const r of fallback.results || []) {
-            if (!bySym.has(r.symbol)) bySym.set(r.symbol, mapPackRow(r, fallback));
+        const fallback = json ? null : await fetchJsonProgress(packAsset(`${d}.json`), setProgressPct);
+        if (fallback?.ok && fallback.json && !fallback.json.error) {
+          json = fallback.json;
+          for (const r of json.results || []) {
+            if (!bySym.has(r.symbol)) bySym.set(r.symbol, mapPackRow(r, json));
           }
         }
         if (!json && !bySym.size) throw new Error("找不到該日 Chartpack");
@@ -3748,16 +3961,21 @@ async function openPack(dateStr) {
         json.results = [...bySym.values()];
       } else {
         const files = [`${state.index}-${d}.json`, `${d}.json`];
+        let found = null;
         for (const f of files) {
-          json = await fetchPackJson(f);
-          if (json) break;
+          const got = await fetchJsonProgress(packAsset(f), setProgressPct);
+          if (got.ok && got.json && !got.json.error) {
+            found = got.json;
+            break;
+          }
         }
-        if (!json) throw new Error("找不到該日 Chartpack");
+        if (!found) throw new Error("找不到該日 Chartpack");
+        json = found;
       }
     } else {
-      const res = await fetch(`${LOCAL_BASE}/api/packs/${encodeURIComponent(d)}`);
-      json = await res.json();
-      if (!res.ok || json.error) throw new Error(json.error || ("HTTP " + res.status));
+      const got = await fetchJsonProgress(`${LOCAL_BASE}/api/packs/${encodeURIComponent(d)}`, setProgressPct);
+      json = got.json;
+      if (!got.ok || !json || json.error) throw new Error((json && json.error) || ("HTTP " + got.status));
     }
     state.packDate = json.date || d;
     $("packDate").value = state.packDate;
