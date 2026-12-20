@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<title>NDX100 日線掃描器 · 趨勢線 / Creek / Ice</title>
-<meta name="description" content="NDX100 / DJI30 / CRYPTO10 日線四點成線掃描器：向上／向下趨勢線、Creek、Ice，附逐日 Chartpack。" />
+<title>NDX100 日線掃描器 · 趨勢線</title>
+<meta name="description" content="NDX100 / DJI30 / CRYPTO10 日線四點成線掃描器：向上／向下趨勢線，附逐日 Chartpack。" />
 <meta name="theme-color" content="#161618" />
 <meta name="color-scheme" content="dark" />
 <meta name="mobile-web-app-capable" content="yes" />
@@ -247,6 +247,15 @@
     border-radius: 999px;
     transition: width 0.25s ease;
   }
+  .progress.is-indet > i {
+    width: 36%;
+    transition: none;
+    animation: progressSlide 1.05s ease-in-out infinite;
+  }
+  @keyframes progressSlide {
+    0% { transform: translateX(-130%); }
+    100% { transform: translateX(340%); }
+  }
   #statusCount {
     font-family: var(--mono);
     font-size: 11.5px;
@@ -436,8 +445,6 @@
   .tag.is-break { color: var(--warn); }
   .tag.is-reclaim { color: var(--pos); }
   .tag.is-touch { color: var(--ice); }
-  .tag.is-chg-up { color: var(--pos); font-family: var(--mono); font-variant-numeric: tabular-nums; }
-  .tag.is-chg-dn { color: var(--neg); font-family: var(--mono); font-variant-numeric: tabular-nums; }
   .tag.is-err { color: var(--dim); }
   .pack-card header .tag,
   .pack-past .tag {
@@ -1204,7 +1211,6 @@
             <button type="button" class="filter-chip" id="filterReclaim" data-filter="reclaim" aria-pressed="false" title="趨勢線近 5 根先收盤跌破再收回。200 高低不計入。加上「過去訊號」則改看忽略 1–20 根">收回</button>
             <button type="button" class="filter-chip" id="filterTouch" data-filter="touch" aria-pressed="false" title="趨勢線近 5 根觸碰。200 高低不計入">觸碰</button>
             <button type="button" class="filter-chip" id="filterPast" data-filter="past" aria-pressed="false" title="忽略 1–20 根內趨勢線曾出現突破或收回（不含 200 高低）；與突破／收回同時開時只看該種訊號">過去訊號</button>
-            <button type="button" class="filter-chip" id="filterChgRank" aria-pressed="false" title="依當日收盤漲跌幅排序：點一下由高到低，再點由低到高">漲跌幅</button>
           </div>
         </div>
         <span class="filter-meta" id="filterMeta">顯示全部</span>
@@ -1311,12 +1317,11 @@ const CFG = {
   pivotLeft: 3,
   pivotRight: 3,
   touchTolPct: 0.0045,       // 0.45% of price
-  touchMergeBars: 5,         // 相鄰 ≤5 根內的觸點合併為 1
+  touchMergeBars: 5,         // 相鄰 ≤5 根內的觸點合併為 1，留下該簇最高（壓力）或最低（支撐）
   maxTouchGapBars: 120,      // 相鄰觸點間隔不得超過 120 根 K
   recentTouchBars: 60,       // 至少一觸點須落在最新 60 根內（常開）
   maxBodyBreaks: 3,          // 成形後實體穿越最多 3 根
   maxWickBreaks: 5,          // 成形後引線穿越最多 5 根
-  horizSlopePct: 0.015,      // |m|*bars / midPrice < 1.5% → near horizontal
   minTouches: 4,
   windows: [200, 300, 400, 500, 600, 800, 1000], // 做線視窗（由小到大）
   hlWindow: 200, // 200 高低：突破前高低點的搜尋窗
@@ -1360,7 +1365,6 @@ const state = {
   packDate: "",
   view: "single",
   filters: { breakout: false, reclaim: false, touch: false, past: false },
-  sortChg: 0,
   ignoreLastBars: 0,
   casePick: {},
   filterSkip: false,
@@ -1384,7 +1388,7 @@ function setIndexChipsDisabled(on) {
 
 function syncIndexUi() {
   const cfg = currentIndexConfig();
-  document.title = `${cfg.label} 日線掃描器 · 趨勢線 / Creek / Ice`;
+  document.title = `${cfg.label} 日線掃描器 · 趨勢線`;
   for (const [id, key] of INDEX_CHIP_IDS) {
     const el = $(id);
     if (!el) continue;
@@ -1463,7 +1467,7 @@ function compactBar(b, crypto) {
 function shiftLine(L, offset) {
   if (!L || offset <= 0) return L;
   const line = L.line ? { m: L.line.m, b: L.line.b + L.line.m * offset } : L.line;
-  return {
+  const out = {
     ...L,
     line,
     start: L.start != null ? L.start - offset : L.start,
@@ -1471,6 +1475,8 @@ function shiftLine(L, offset) {
     drawTo: L.drawTo != null ? L.drawTo - offset : L.drawTo,
     touches: (L.touches || []).map(i => i - offset).filter(i => i >= 0)
   };
+  if (L.pivots) out.pivots = L.pivots.map(i => i - offset).filter(i => i >= 0);
+  return out;
 }
 
 function trimBarsForPack(bars, analysis, maxN, crypto) {
@@ -1553,48 +1559,55 @@ function parseYahooBars(json) {
   return bars;
 }
 
+function symbolsFromIndexPayload(indexKey, json, cfg) {
+  if (!json) return null;
+  if (Array.isArray(json.symbols) && json.symbols.length >= cfg.minRows) {
+    const mapped = json.symbols.map(s => String(s).toUpperCase()).filter(Boolean);
+    return indexKey === "crypto30" ? mapped : mapped.sort();
+  }
+  const rows = json?.data?.data?.rows;
+  if (Array.isArray(rows) && rows.length >= cfg.minRows) {
+    return rows.map(r => r.symbol).filter(Boolean).sort();
+  }
+  return null;
+}
+
+async function fetchJsonLimited(url, ms) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    const res = await fetch(url, { headers: { Accept: "application/json" }, signal: ctrl.signal });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (_) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchIndexSymbols(indexKey = state.index) {
   const cfg = INDEXES[indexKey] || INDEXES.ndx100;
-  const urls =
-    indexKey === "ndx100"
-      ? [
-          `${LOCAL_BASE}${cfg.apiPath}`,
-          "https://api.allorigins.win/raw?url=" + encodeURIComponent("https://api.nasdaq.com/api/quote/list-type/nasdaq100"),
-          "https://corsproxy.io/?" + encodeURIComponent("https://api.nasdaq.com/api/quote/list-type/nasdaq100")
-        ]
-      : [`${LOCAL_BASE}${cfg.apiPath}`];
-
+  const urls = [`${LOCAL_BASE}${cfg.apiPath}`];
   for (const url of urls) {
-    try {
-      const res = await fetch(url, { headers: { Accept: "application/json" } });
-      if (!res.ok) continue;
-      const json = await res.json();
-      if (indexKey === "dji30" || indexKey === "crypto30") {
-        const syms = json?.symbols;
-        if (Array.isArray(syms) && syms.length >= cfg.minRows) {
-          const mapped = syms.map(s => String(s).toUpperCase()).filter(Boolean);
-          return indexKey === "crypto30" ? mapped : mapped.sort();
-        }
-        continue;
-      }
-      const rows = json?.data?.data?.rows;
-      if (Array.isArray(rows) && rows.length >= cfg.minRows) {
-        return rows.map(r => r.symbol).filter(Boolean).sort();
-      }
-    } catch (_) { /* try next */ }
+    const json = await fetchJsonLimited(url, indexKey === "ndx100" ? 8000 : 3500);
+    const syms = symbolsFromIndexPayload(indexKey, json, cfg);
+    if (syms) return syms;
   }
   return [...cfg.fallback];
 }
 
 async function fetchAllUniverseSymbols() {
-  const membership = new Map();
-  for (const key of Object.keys(INDEXES)) {
-    let syms;
+  const keys = Object.keys(INDEXES);
+  const lists = await Promise.all(keys.map(async key => {
     try {
-      syms = await fetchIndexSymbols(key);
+      return [key, await fetchIndexSymbols(key)];
     } catch (_) {
-      syms = [...INDEXES[key].fallback];
+      return [key, [...INDEXES[key].fallback]];
     }
+  }));
+  const membership = new Map();
+  for (const [key, syms] of lists) {
     for (const s of syms) {
       if (!membership.has(s)) membership.set(s, []);
       if (!membership.get(s).includes(key)) membership.get(s).push(key);
@@ -1792,22 +1805,38 @@ function bodyFullyHeld(bar, lp, resistance) {
   return resistance ? bodyTop(bar) < lp : bodyBot(bar) > lp;
 }
 
-function mergeTouchIndices(indices) {
+function touchClusters(indices) {
   if (!indices.length) return [];
   const clusters = [[indices[0]]];
   for (let k = 1; k < indices.length; k++) {
     const i = indices[k];
-    if (i - clusters[clusters.length - 1][clusters[clusters.length - 1].length - 1] <= CFG.touchMergeBars) {
-      clusters[clusters.length - 1].push(i);
-    } else {
-      clusters.push([i]);
-    }
+    const last = clusters[clusters.length - 1];
+    if (i - last[last.length - 1] <= CFG.touchMergeBars) last.push(i);
+    else clusters.push([i]);
   }
-  return clusters.map(cl => cl[0]);
+  return clusters;
 }
 
-function touchSegments(indices) {
-  const merged = mergeTouchIndices(indices);
+/** 壓力留該簇最高點，支撐留該簇最低點；同價留較早的那根。 */
+function clusterRep(cluster, bars, resistance) {
+  let best = cluster[0];
+  for (let k = 1; k < cluster.length; k++) {
+    const i = cluster[k];
+    if (resistance) {
+      if (bars[i].h > bars[best].h) best = i;
+    } else if (bars[i].l < bars[best].l) {
+      best = i;
+    }
+  }
+  return best;
+}
+
+function mergeTouchIndices(indices, bars, resistance) {
+  return touchClusters(indices).map(cl => clusterRep(cl, bars, resistance));
+}
+
+function touchSegments(indices, bars, resistance) {
+  const merged = mergeTouchIndices(indices, bars, resistance);
   if (!merged.length) return [];
   const segs = [[merged[0]]];
   for (let k = 1; k < merged.length; k++) {
@@ -1824,8 +1853,8 @@ function betterSeg(a, b) {
   return (a[a.length - 1] - a[0]) > (b[b.length - 1] - b[0]);
 }
 
-function chooseTouchSegment(indices, minTouches, recentLo) {
-  const segs = touchSegments(indices);
+function chooseTouchSegment(indices, minTouches, recentLo, bars, resistance) {
+  const segs = touchSegments(indices, bars, resistance);
   if (!segs.length) return { seg: [], fail: "touches", touches: 0 };
   const pick = list => list.reduce((b, s) => (betterSeg(s, b) ? s : b));
   const enough = segs.filter(s => s.length >= minTouches);
@@ -1844,8 +1873,15 @@ function chooseTouchSegment(indices, minTouches, recentLo) {
 
 function collectRawTouches(bars, line, resistance, startI, endI) {
   const hits = [];
+  const m = line.m;
+  const b = line.b;
+  const tolPct = CFG.touchTolPct;
   for (let i = startI; i <= endI; i++) {
-    if (isTouchBar(bars[i], yAt(line, i), resistance)) hits.push(i);
+    const lp = m * i + b;
+    const wick = resistance ? bars[i].h : bars[i].l;
+    let tol = Math.abs(lp) * tolPct;
+    if (tol < 1e-9) tol = 1e-9;
+    if (Math.abs(wick - lp) <= tol) hits.push(i);
   }
   return hits;
 }
@@ -1873,20 +1909,14 @@ function betterLine(a, b) {
   return false;
 }
 
-function packLine(bars, line, kind, touches, bodyN, wickN, lookback, horizontal) {
+function packLine(bars, line, kind, touches, bodyN, wickN, lookback, pivots) {
   const n = bars.length;
   const firstI = touches[0];
   const lastTouch = touches[touches.length - 1];
   const span = lastTouch - firstI;
-  let type, label;
-  if (horizontal) {
-    type = kind === "support" ? "creek" : "ice";
-    label = kind === "support" ? "Creek" : "Ice";
-  } else {
-    type = kind === "support" ? "uptrend" : "downtrend";
-    label = kind === "support" ? "向上趨勢線" : "向下趨勢線";
-  }
-  return {
+  const type = kind === "support" ? "uptrend" : "downtrend";
+  const label = kind === "support" ? "向上趨勢線" : "向下趨勢線";
+  const out = {
     kind,
     line,
     touches,
@@ -1901,6 +1931,8 @@ function packLine(bars, line, kind, touches, bodyN, wickN, lookback, horizontal)
     label,
     type
   };
+  if (pivots) out.pivots = pivots.slice();
+  return out;
 }
 
 function emptyMiss() {
@@ -1911,7 +1943,7 @@ function noteMiss(miss, ev) {
   miss.tried++;
   const t = ev.touches || 0;
   if (t > miss.maxTouches) miss.maxTouches = t;
-  const rank = t * 10 + (ev.fail === "breaks" ? 3 : ev.fail === "recent" ? 2 : 1);
+  const rank = t * 10 + (ev.fail === "breaks" ? 3 : (ev.fail === "recent" || ev.fail === "pivots") ? 2 : 1);
   if (rank < miss.rank) return;
   miss.rank = rank;
   miss.fail = ev.fail;
@@ -1941,6 +1973,7 @@ function formatWhy(kind, miss, noWindow) {
     return `${side}不成線：${bits.join("、") || "穿越過多"}`;
   }
   if (miss.fail === "recent") return `${side}不成線：最新 ${recentTouchN()} 根沒有觸點`;
+  if (miss.fail === "pivots") return `${side}不成線：樞點未同時符合趨勢線規範`;
   if ((miss.maxTouches || 0) < CFG.minTouches) {
     return `${side}不成線：觸點不足（最長 ${miss.maxTouches} 點，需 ≥${CFG.minTouches}）`;
   }
@@ -1949,6 +1982,23 @@ function formatWhy(kind, miss, noWindow) {
 
 function recentTouchN() {
   return CFG.recentTouchBars || 60;
+}
+
+function pivotsOnLine(bars, line, resistance, raw, seg, pivots) {
+  const repOf = new Map();
+  for (const cl of touchClusters(raw)) {
+    const rep = clusterRep(cl, bars, resistance);
+    for (const i of cl) repOf.set(i, rep);
+  }
+  const segSet = new Set(seg);
+  const used = [];
+  for (const p of pivots || []) {
+    const rep = repOf.get(p);
+    if (rep == null || !segSet.has(rep)) continue;
+    if (!isTouchBar(bars[p], yAt(line, p), resistance)) continue;
+    used.push(p);
+  }
+  return used;
 }
 
 function evaluateCandidate(bars, line, kind, winLo, lookback, opts = {}) {
@@ -1960,7 +2010,7 @@ function evaluateCandidate(bars, line, kind, winLo, lookback, opts = {}) {
   const resistance = kind === "resistance";
   const raw = collectRawTouches(bars, line, resistance, winLo, lastI);
   const recentLo = requireRecent ? lastI - (recentN - 1) : null;
-  const picked = chooseTouchSegment(raw, minTouches, recentLo);
+  const picked = chooseTouchSegment(raw, minTouches, recentLo, bars, resistance);
   if (picked.fail) return { fail: picked.fail, touches: picked.touches };
   const seg = picked.seg;
   const firstI = seg[0];
@@ -1968,20 +2018,12 @@ function evaluateCandidate(bars, line, kind, winLo, lookback, opts = {}) {
   if (br.bodyBreaks > CFG.maxBodyBreaks || br.wickBreaks > CFG.maxWickBreaks) {
     return { fail: "breaks", touches: seg.length, bodyN: br.bodyBreaks, wickN: br.wickBreaks };
   }
-  let outLine = { ...line };
-  let horizontal = false;
-  const span = seg[seg.length - 1] - firstI;
-  const p0 = yAt(line, firstI);
-  const maxWin = CFG.windows[CFG.windows.length - 1];
-  if (lookback >= maxWin && p0) {
-    const drift = Math.abs(line.m) * span / Math.abs(p0);
-    if (drift < CFG.horizSlopePct) {
-      const level = seg.reduce((s, i) => s + yAt(line, i), 0) / seg.length;
-      outLine = { m: 0, b: level };
-      horizontal = true;
-    }
+  const anchors = opts.anchors || null;
+  const used = pivotsOnLine(bars, line, resistance, raw, seg, opts.pivots);
+  if (anchors && anchors.some(a => !used.includes(a))) {
+    return { fail: "pivots", touches: seg.length };
   }
-  return { line: packLine(bars, outLine, kind, seg, br.bodyBreaks, br.wickBreaks, lookback, horizontal) };
+  return { line: packLine(bars, line, kind, seg, br.bodyBreaks, br.wickBreaks, lookback, used) };
 }
 
 function pivotsInLookback(bars, lookback) {
@@ -2014,7 +2056,11 @@ function collectSideLine(bars, lookback, kind, opts = {}) {
         if (kind === "resistance" && p2 > p1) continue;
       }
       const line = lineThrough(i1, p1, i2, p2);
-      const ev = evaluateCandidate(bars, line, kind, winLo, actual, opts);
+      const ev = evaluateCandidate(bars, line, kind, winLo, actual, {
+        ...opts,
+        anchors: [i1, i2],
+        pivots: pts
+      });
       if (ev.line) {
         if (!best || betterLine(ev.line, best)) best = ev.line;
       } else {
@@ -2113,7 +2159,7 @@ function packHlLevel(fit, kind, idx, lookback) {
   const line = { m: 0, b: px };
   const resistance = kind === "resistance";
   const br = pierceCounts(fit, line, resistance, idx + 1, fit.length - 1);
-  const packed = packLine(fit, line, kind, [idx], br.bodyBreaks, br.wickBreaks, lookback, true);
+  const packed = packLine(fit, line, kind, [idx], br.bodyBreaks, br.wickBreaks, lookback);
   packed.label = kind === "support" ? "200低" : "200高";
   packed.type = kind === "support" ? "hlLow" : "hlHigh";
   packed.drawFrom = idx;
@@ -2189,16 +2235,6 @@ function lineColorOf(L, c) {
   return c.tlDown;
 }
 
-function lineNameOf(L) {
-  if (L.label) return L.label;
-  if (L.type === "creek") return "Creek";
-  if (L.type === "ice") return "Ice";
-  if (L.type === "hlLow") return "200低";
-  if (L.type === "hlHigh") return "200高";
-  if (L.type === "uptrend") return "趨勢線↑";
-  return "趨勢線↓";
-}
-
 /**
  * Draw one daily chart on a canvas, sized from its rendered width.
  * opts: { date, compact, window }
@@ -2210,7 +2246,7 @@ function rebaseAnalysis(analysis, nBars) {
   if (!lines.length) return analysis;
   const idxs = [];
   for (const L of lines) {
-    for (const v of [L.drawFrom, L.drawTo, L.start, ...(L.touches || [])]) {
+    for (const v of [L.drawFrom, L.drawTo, L.start, ...(L.touches || []), ...(L.pivots || [])]) {
       if (v != null) idxs.push(v);
     }
   }
@@ -2233,7 +2269,8 @@ function rebaseAnalysis(analysis, nBars) {
       start: L.start != null ? L.start - offset : L.start,
       drawFrom: L.drawFrom != null ? L.drawFrom - offset : L.drawFrom,
       drawTo: L.drawTo != null ? L.drawTo - offset : L.drawTo,
-      touches: (L.touches || []).map(i => i - offset).filter(i => i >= 0)
+      touches: (L.touches || []).map(i => i - offset).filter(i => i >= 0),
+      ...(L.pivots ? { pivots: L.pivots.map(i => i - offset).filter(i => i >= 0) } : {})
     };
   };
   return {
@@ -2338,7 +2375,6 @@ function drawChart(canvas, bars, analysis, symbol, opts = {}) {
   const candleW = Math.max(1.1, Math.min(9, (pw / n) * 0.62));
   const mono = (size, weight = 500) => `${weight} ${size}px ${FONT_MONO}`;
   const sans = (size, weight = 400) => `${weight} ${size}px ${FONT_SANS}`;
-  const labelSize = compact ? 9.5 : 10.5;
 
   ctx.fillStyle = c.bg;
   ctx.fillRect(0, 0, cssW, cssH);
@@ -2414,8 +2450,6 @@ function drawChart(canvas, bars, analysis, symbol, opts = {}) {
   }
 
   /* trend lines and touches */
-  const placedLabels = [];
-  const lineDraws = [];
   for (const L of lineObjs) {
     const color = lineColorOf(L, c);
     const absFrom = L.drawFrom ?? L.touches?.[0] ?? start;
@@ -2448,81 +2482,24 @@ function drawChart(canvas, bars, analysis, symbol, opts = {}) {
       ctx.fill();
       ctx.stroke();
     }
-    lineDraws.push({ L, color, iFrom, x0, y0 });
-  }
-
-  const boxHitsLine = (bx, by, bw, bh, L, iFrom) => {
-    const pad = 3;
-    for (let i = visFrom; i < visTo; i++) {
-      const x = xAt(i - start);
-      if (x < bx - pad || x > bx + bw + pad) continue;
-      const y = yPx(yAt(L.line, i));
-      if (y >= by - pad && y <= by + bh + pad) return true;
+    const pivotR = compact ? 4.5 : 6.2;
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = color;
+    for (const pi of L.pivots || []) {
+      if (pi < visFrom || pi >= visTo || pi >= bars.length) continue;
+      const px = L.kind === "support" ? bars[pi].l : bars[pi].h;
+      const x = xAt(pi - start);
+      const y = yPx(px);
+      ctx.beginPath();
+      ctx.moveTo(x, y - pivotR);
+      ctx.lineTo(x + pivotR * 0.72, y);
+      ctx.lineTo(x, y + pivotR);
+      ctx.lineTo(x - pivotR * 0.72, y);
+      ctx.closePath();
+      ctx.fillStyle = c.bg;
+      ctx.fill();
+      ctx.stroke();
     }
-    return false;
-  };
-  const boxHitsCandle = (bx, by, bw, bh) => {
-    const pad = 2;
-    for (let i = visFrom; i < visTo; i++) {
-      const x = xAt(i - start);
-      if (x < bx - candleW - pad || x > bx + bw + candleW + pad) continue;
-      const b = bars[i];
-      const yHi = yPx(b.h);
-      const yLo = yPx(b.l);
-      const topC = Math.min(yHi, yLo);
-      const botC = Math.max(yHi, yLo);
-      if (botC >= by - pad && topC <= by + bh + pad) return true;
-    }
-    return false;
-  };
-  const boxHitsLabel = (bx, by, bw, bh) => {
-    const gap = 4;
-    return placedLabels.some(p =>
-      bx < p.x + p.w + gap && bx + bw + gap > p.x &&
-      by < p.y + p.h + gap && by + bh + gap > p.y
-    );
-  };
-
-  ctx.font = sans(labelSize, 600);
-  for (const { L, color, iFrom, x0, y0 } of lineDraws) {
-    const label = `${lineNameOf(L)} ${(L.touches || []).length}`;
-    const tw = ctx.measureText(label).width;
-    const boxW = tw + 10;
-    const boxH = compact ? 14 : 16;
-    const preferBelow = L.kind !== "resistance";
-    const alongs = [10, 18, 26, 4, 34, -6];
-    const dists = [12, 18, 24, 30, 8, 36];
-    const signs = preferBelow ? [1, -1] : [-1, 1];
-    let placed = null;
-    for (const ax of alongs) {
-      for (const sign of signs) {
-        for (const dist of dists) {
-          let bx = x0 + ax;
-          let by = y0 + sign * dist - boxH / 2;
-          bx = Math.max(left + 2, Math.min(left + pw - boxW - 2, bx));
-          by = Math.max(top + 2, Math.min(top + ph - boxH - 2, by));
-          if (boxHitsLine(bx, by, boxW, boxH, L, iFrom)) continue;
-          if (boxHitsCandle(bx, by, boxW, boxH)) continue;
-          if (boxHitsLabel(bx, by, boxW, boxH)) continue;
-          placed = { x: bx, y: by, w: boxW, h: boxH };
-          break;
-        }
-        if (placed) break;
-      }
-      if (placed) break;
-    }
-    if (!placed) {
-      const by = Math.max(top + 2, Math.min(top + ph - boxH - 2, y0 + (preferBelow ? 14 : -14) - boxH / 2));
-      const bx = Math.max(left + 2, Math.min(left + pw - boxW - 2, x0 + 10));
-      placed = { x: bx, y: by, w: boxW, h: boxH };
-    }
-    placedLabels.push(placed);
-    ctx.fillStyle = "rgba(14,15,18,0.88)";
-    ctx.fillRect(placed.x, placed.y, placed.w, placed.h);
-    ctx.fillStyle = color;
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    ctx.fillText(label, placed.x + 5, placed.y + placed.h / 2 + 0.5);
   }
 
   /* close marker：跟隨視窗內最右一根實際 K，不鎖死全序列最新根 */
@@ -2600,7 +2577,7 @@ function legendHtml(analysis) {
       L.type === "uptrend" ? "c-up" : "c-down";
     const name = L.label;
     parts.push(
-      `<span class="lg ${cls}"><b>${name}</b><em>${L.touches.length} 觸點 · 實體 ${L.bodyBreaks} · 引線 ${L.wickBreaks ?? 0} · ${L.windowSize}K</em></span>`
+      `<span class="lg ${cls}"><b>${name}</b><em>${L.touches.length} 觸點${L.pivots ? ` · 樞點 ${L.pivots.length}` : ""} · 實體 ${L.bodyBreaks} · 引線 ${L.wickBreaks ?? 0} · ${L.windowSize}K</em></span>`
     );
   };
   const addWhy = (text) => {
@@ -2718,9 +2695,23 @@ function showPane(id) {
 }
 
 function setProgress(done, total) {
+  const bar = $("progressBar");
   const pct = total ? Math.round((done / total) * 100) : 0;
-  $("progressBar").style.width = pct + "%";
+  if (bar) {
+    bar.parentElement?.classList.remove("is-indet");
+    bar.style.width = pct + "%";
+  }
   $("statusCount").textContent = total ? `${done} / ${total}` : "";
+}
+
+function setProgressIndeterminate(on) {
+  const bar = $("progressBar");
+  if (!bar) return;
+  bar.parentElement?.classList.toggle("is-indet", !!on);
+  if (on) {
+    bar.style.width = "";
+    $("statusCount").textContent = "";
+  }
 }
 
 function lineSignalLookback(L) {
@@ -3074,40 +3065,8 @@ function matchesFilters(row) {
   return want.some(Boolean);
 }
 
-function signalBarIndex(row) {
-  if (!row?.bars?.length) return -1;
-  return row.bars.length - 1 - (state.ignoreLastBars | 0);
-}
-
-/** 視窗最後一根相對前一根收盤的漲跌幅（%）；忽略最新 N 根時改看留下的最後一根 */
-function rowPctChange(row) {
-  const i = signalBarIndex(row);
-  if (i < 1) return null;
-  const prev = row.bars[i - 1]?.c;
-  const cur = row.bars[i]?.c;
-  if (!(prev > 0) || cur == null || !Number.isFinite(prev) || !Number.isFinite(cur)) return null;
-  return ((cur - prev) / prev) * 100;
-}
-
-function formatPctChange(pct) {
-  if (pct == null || !Number.isFinite(pct)) return "—";
-  const abs = Math.abs(pct);
-  const n = abs >= 10 ? abs.toFixed(1) : abs.toFixed(2);
-  return `${pct > 0 ? "+" : pct < 0 ? "−" : ""}${n}%`;
-}
-
 function filteredResults() {
-  const rows = state.results.filter(matchesFilters);
-  const dir = state.sortChg | 0;
-  if (!dir) return rows;
-  return rows.slice().sort((a, b) => {
-    const pa = rowPctChange(a);
-    const pb = rowPctChange(b);
-    if (pa == null && pb == null) return 0;
-    if (pa == null) return 1;
-    if (pb == null) return -1;
-    return (pb - pa) * dir;
-  });
+  return state.results.filter(matchesFilters);
 }
 
 function syncFilterChips(opts = {}) {
@@ -3151,19 +3110,6 @@ function syncFilterChips(opts = {}) {
     skipAlso.setAttribute("aria-pressed", on ? "true" : "false");
     if (opts.popKey === "filterSkip") replayAnim(skipAlso, "is-pop");
   }
-  const chgBtn = $("filterChgRank");
-  if (chgBtn) {
-    const dir = state.sortChg | 0;
-    chgBtn.classList.toggle("active", dir !== 0);
-    chgBtn.setAttribute("aria-pressed", dir !== 0 ? "true" : "false");
-    chgBtn.textContent = dir > 0 ? "漲→跌" : dir < 0 ? "跌→漲" : "漲跌幅";
-    chgBtn.title = dir > 0
-      ? "依漲跌幅由高到低；再點改由低到高"
-      : dir < 0
-        ? "依漲跌幅由低到高；再點取消排序"
-        : "依當日收盤漲跌幅排序：點一下由高到低，再點由低到高";
-    if (opts.popKey === "chgRank") replayAnim(chgBtn, "is-pop");
-  }
   const negSlope = $("filterNegSlope");
   if (negSlope) {
     const autoOn = currentAutoNegSlope();
@@ -3189,8 +3135,7 @@ function syncFilterChips(opts = {}) {
       ? `略過最新 ${state.ignoreLastBars} 根${state.filterSkip ? "（篩選忽略）" : ""} · `
       : "";
     const slope = state.allowNegSlope ? "斜率可負 · " : "";
-    const rank = state.sortChg > 0 ? "漲跌幅高→低 · " : state.sortChg < 0 ? "漲跌幅低→高 · " : "";
-    const mode = skip + slope + rank;
+    const mode = skip + slope;
     meta.innerHTML = tags.length
       ? `${mode}篩選 <strong>${tags.join(" + ")}</strong> · <strong>${n}</strong> / ${ok} 檔`
       : `${mode}顯示全部 · <strong>${ok}</strong> 檔`;
@@ -3240,10 +3185,9 @@ function renderList(opts = {}) {
     if (state.filters.touch) tags.push("觸碰");
     if (state.filters.past) tags.push("過去訊號");
     const n = filtered.filter(r => r.bars).length;
-    const rank = state.sortChg > 0 ? "漲跌幅高→低 · " : state.sortChg < 0 ? "漲跌幅低→高 · " : "";
     meta.innerHTML = tags.length
-      ? `${rank}篩選 <strong>${tags.join(" + ")}</strong> · <strong>${n}</strong> / ${ok} 檔`
-      : `${rank}顯示全部 · <strong>${ok}</strong> 檔`;
+      ? `篩選 <strong>${tags.join(" + ")}</strong> · <strong>${n}</strong> / ${ok} 檔`
+      : `顯示全部 · <strong>${ok}</strong> 檔`;
   }
   const listCount = $("listCount");
   if (listCount) {
@@ -3736,13 +3680,37 @@ async function fetchPackJson(file) {
   return json;
 }
 
+async function applyPackRows(rows, json) {
+  const list = rows || [];
+  const total = list.length;
+  const out = [];
+  setProgress(0, total);
+  const bar = $("progressBar");
+  if (bar) {
+    bar.style.transition = "none";
+    bar.style.width = "0%";
+    void bar.offsetWidth;
+    bar.style.transition = "";
+  }
+  const step = 4;
+  for (let i = 0; i < total; i += step) {
+    for (const r of list.slice(i, i + step)) out.push(mapPackRow(r, json));
+    setProgress(Math.min(i + step, total), total);
+    await new Promise(resolve => requestAnimationFrame(resolve));
+  }
+  return out;
+}
+
 async function openPack(dateStr) {
   const d = dateStr || $("savedPacks").value || $("packDate").value;
   if (!d) {
     setStatusText("請先選擇已存日期");
     return false;
   }
-  setStatusText(`開啟 ${d} Chartpack…`);
+  document.body.classList.add("is-scanning");
+  $("btnOpen").disabled = true;
+  setProgressIndeterminate(true);
+  setStatusText(`開啟 ${d} Chartpack…`, { animate: false });
   try {
     let json = null;
     if (ON_PAGES) {
@@ -3802,7 +3770,7 @@ async function openPack(dateStr) {
       state.index = json.index;
       syncIndexUi();
     }
-    state.results = (json.results || []).map(r => mapPackRow(r, json));
+    state.results = await applyPackRows(json.results || [], json);
     state.pastOpen = {};
     state.selected = filteredResults().find(r => r.bars)?.symbol
       || state.results.find(r => r.bars)?.symbol || null;
@@ -3813,15 +3781,24 @@ async function openPack(dateStr) {
     const ok = state.results.filter(r => r.bars).length;
     if (ok) {
       setView("pack");
+      setProgress(ok, state.results.length || ok);
       setStatusText(`已開啟 ${state.packDate} · ${ok} 檔`);
     } else {
       setView("empty");
+      setProgress(0, 0);
       setStatusText(`${state.packDate} — 檔案無可用圖表`);
     }
     return true;
   } catch (e) {
+    setProgressIndeterminate(false);
+    setProgress(0, 0);
     setStatusText(`開啟失敗：${e.message || e}`);
     return false;
+  } finally {
+    document.body.classList.remove("is-scanning");
+    setProgressIndeterminate(false);
+    const sel = $("savedPacks");
+    if ($("btnOpen")) $("btnOpen").disabled = !sel?.value;
   }
 }
 
@@ -3911,35 +3888,73 @@ async function runScan() {
   state.symbols = [...membership.keys()];
 
   const total = state.symbols.length;
+  const symbols = state.symbols;
   let done = 0;
+  let cursor = 0;
+  let seq = 0;
+  let renderQueued = false;
+  const inflight = new Map();
+  const prefetch = 6;
   setProgress(0, total);
 
-  for (const sym of state.symbols) {
-    if (state.stop) break;
-    setStatusText(`分析 ${sym} · ${dateStr}…`, { animate: false });
-    try {
-      const full = await fetchDailyBars(sym);
-      state.cache[sym] = full;
-      const idxs = membership.get(sym) || [state.index];
-      const row = analyzeRow(sym, full, dateStr, idxs);
-      row.indexes = idxs;
-      state.results.push(row);
-      // 掃描中先顯示單圖，完成後切 Chartpack
-      if (!state.selected) {
-        state.selected = sym;
-        showSingle(row);
-        setView("single");
+  const queueRender = () => {
+    if (renderQueued) return;
+    renderQueued = true;
+    requestAnimationFrame(() => {
+      renderQueued = false;
+      renderList();
+    });
+  };
+  const startOne = () => {
+    if (state.stop || cursor >= symbols.length) return;
+    const sym = symbols[cursor++];
+    const id = seq++;
+    const job = fetchDailyBars(sym).then(
+      full => ({ id, sym, full }),
+      error => ({ id, sym, error })
+    );
+    inflight.set(id, job);
+  };
+  for (let n = 0; n < prefetch; n++) startOne();
+
+  while (inflight.size && !state.stop) {
+    const item = await Promise.race(inflight.values());
+    inflight.delete(item.id);
+    startOne();
+    const idxs = membership.get(item.sym) || [state.index];
+    setStatusText(`分析 ${item.sym} · ${dateStr}…`, { animate: false });
+    if (item.full) {
+      try {
+        state.cache[item.sym] = item.full;
+        const row = analyzeRow(item.sym, item.full, dateStr, idxs);
+        row.indexes = idxs;
+        state.results.push(row);
+        if (!state.selected) {
+          state.selected = item.sym;
+          showSingle(row);
+          setView("single");
+        }
+      } catch (e) {
+        state.results.push({
+          symbol: item.sym,
+          error: String(e.message || e),
+          indexes: idxs
+        });
       }
-    } catch (e) {
+    } else {
       state.results.push({
-        symbol: sym,
-        error: String(e.message || e),
-        indexes: membership.get(sym) || [state.index]
+        symbol: item.sym,
+        error: String(item.error?.message || item.error || "fetch failed"),
+        indexes: idxs
       });
     }
     done++;
     setProgress(done, total);
-    renderList();
+    queueRender();
+  }
+  if (!state.stop && state.results.length > 1) {
+    const order = new Map(symbols.map((s, i) => [s, i]));
+    state.results.sort((a, b) => (order.get(a.symbol) ?? 0) - (order.get(b.symbol) ?? 0));
   }
 
   document.body.classList.remove("is-scanning");
@@ -4014,11 +4029,6 @@ $("filterTouch").onclick = () => {
 $("filterPast").onclick = () => {
   state.filters.past = !state.filters.past;
   applyFilters({ popKey: "past" });
-};
-$("filterChgRank").onclick = () => {
-  const cur = state.sortChg | 0;
-  state.sortChg = cur === 0 ? 1 : cur === 1 ? -1 : 0;
-  applyFilters({ popKey: "chgRank" });
 };
 syncFilterChips();
 function applyLineMode(pop) {

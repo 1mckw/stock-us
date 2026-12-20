@@ -3,8 +3,9 @@
 
 Trend lines follow the four-point expanding-window rules (same concept as ts):
   ≥4 merged wick touches, support slope ≥ 0, resistance slope ≤ 0.
+  Touches within 5 bars collapse to the cluster high (resistance) or low (support).
+  Anchor pivots must sit on the drawn line and inside the accepted touch segment.
   Draw from the first touch through the latest bar of the search window.
-  Creek / Ice naming stays Wyckoff for the existing UI (Creek = support, Ice = resistance).
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from server import (
     PACKS_DIR,
     ensure_packs_dir,
     fetch_bybit_kline,
+    fetch_ndx100_symbols,
     http_get,
     is_crypto_symbol,
 )
@@ -44,7 +46,6 @@ MAX_TOUCH_GAP_BARS = 120
 RECENT_TOUCH_BARS = 60
 MAX_BODY_BREAKS = 3
 MAX_WICK_BREAKS = 5
-HORIZ_SLOPE_PCT = 0.015
 MIN_TOUCHES = 4
 WINDOWS = [200, 300, 400, 500, 600, 800, 1000]
 CHART_WINDOW = 1000  # 存檔／畫圖最多留最近 1000 根日線
@@ -139,15 +140,10 @@ def parse_yahoo_bars(payload: dict, symbol: str = "") -> list[dict]:
 
 def fetch_ndx_symbols() -> list[str]:
     try:
-        raw = http_get("https://api.nasdaq.com/api/quote/list-type/nasdaq100")
-        data = json.loads(raw.decode("utf-8"))
-        rows = (((data.get("data") or {}).get("data") or {}).get("rows")) or []
-        syms = sorted({str(r.get("symbol") or "").upper() for r in rows if r.get("symbol")})
-        if len(syms) >= 50:
-            return syms
+        return fetch_ndx100_symbols()
     except Exception as e:
-        print(f"nasdaq list failed: {e}")
-    return list(NDX100_FALLBACK)
+        print(f"yahoo ndx list failed: {e}")
+        return list(NDX100_FALLBACK)
 
 
 def _is_rate_limit(err: BaseException) -> bool:
@@ -269,7 +265,7 @@ def close_held(bar, lp, resistance):
     return bar["c"] < lp if resistance else bar["c"] > lp
 
 
-def merge_touch_indices(indices):
+def _touch_clusters(indices):
     if not indices:
         return []
     clusters = [[indices[0]]]
@@ -278,11 +274,22 @@ def merge_touch_indices(indices):
             clusters[-1].append(i)
         else:
             clusters.append([i])
-    return [cl[0] for cl in clusters]
+    return clusters
 
 
-def _touch_segments(indices):
-    merged = merge_touch_indices(indices)
+def _cluster_rep(cluster, bars, resistance):
+    """Keep the cluster extreme: resistance = highest high, support = lowest low."""
+    if resistance:
+        return min(cluster, key=lambda i: (-bars[i]["h"], i))
+    return min(cluster, key=lambda i: (bars[i]["l"], i))
+
+
+def merge_touch_indices(indices, bars, resistance):
+    return [_cluster_rep(cl, bars, resistance) for cl in _touch_clusters(indices)]
+
+
+def _touch_segments(indices, bars, resistance):
+    merged = merge_touch_indices(indices, bars, resistance)
     if not merged:
         return []
     segs = [[merged[0]]]
@@ -298,8 +305,8 @@ def _seg_key(s):
     return (len(s), s[-1] - s[0])
 
 
-def choose_touch_segment(indices, min_touches, recent_lo=None):
-    segs = _touch_segments(indices)
+def choose_touch_segment(indices, min_touches, recent_lo=None, bars=None, resistance=False):
+    segs = _touch_segments(indices, bars, resistance)
     if not segs:
         return {"seg": [], "fail": "touches", "touches": 0}
     enough = [s for s in segs if len(s) >= min_touches]
@@ -317,8 +324,16 @@ def choose_touch_segment(indices, min_touches, recent_lo=None):
 
 def collect_raw_touches(bars, line, resistance, start_i, end_i):
     hits = []
+    m = line["m"]
+    b0 = line["b"]
+    key = "h" if resistance else "l"
+    tol_pct = TOUCH_TOL_PCT
     for i in range(start_i, end_i + 1):
-        if is_touch_bar(bars[i], y_at(line, i), resistance):
+        lp = m * i + b0
+        tol = abs(lp) * tol_pct
+        if tol < 1e-9:
+            tol = 1e-9
+        if abs(bars[i][key] - lp) <= tol:
             hits.append(i)
     return hits
 
@@ -339,16 +354,13 @@ def _line_score(L):
     return (len(L["touches"]), L.get("_span", 0), -L["touches"][0])
 
 
-def pack_line(bars, line, kind, touches, body_n, wick_n, lookback, *, horizontal=False):
+def pack_line(bars, line, kind, touches, body_n, wick_n, lookback, *, pivots=None):
     n = len(bars)
     first_i, last_touch = touches[0], touches[-1]
     span = last_touch - first_i
-    if horizontal:
-        typ, label = ("creek", "Creek") if kind == "support" else ("ice", "Ice")
-    else:
-        typ = "uptrend" if kind == "support" else "downtrend"
-        label = "向上趨勢線" if kind == "support" else "向下趨勢線"
-    return {
+    typ = "uptrend" if kind == "support" else "downtrend"
+    label = "向上趨勢線" if kind == "support" else "向下趨勢線"
+    out = {
         "kind": kind,
         "line": line,
         "touches": touches,
@@ -363,6 +375,9 @@ def pack_line(bars, line, kind, touches, body_n, wick_n, lookback, *, horizontal
         "label": label,
         "type": typ,
     }
+    if pivots is not None:
+        out["pivots"] = list(pivots)
+    return out
 
 
 def _empty_miss():
@@ -374,7 +389,9 @@ def _note_miss(miss, ev):
     t = int(ev.get("touches") or 0)
     if t > miss["maxTouches"]:
         miss["maxTouches"] = t
-    rank = t * 10 + (3 if ev.get("fail") == "breaks" else 2 if ev.get("fail") == "recent" else 1)
+    rank = t * 10 + (
+        3 if ev.get("fail") == "breaks" else 2 if ev.get("fail") in ("recent", "pivots") else 1
+    )
     if rank < miss["rank"]:
         return
     miss["rank"] = rank
@@ -410,19 +427,43 @@ def format_why(kind, miss, no_window=False):
         return f"{side}不成線：{'、'.join(bits) or '穿越過多'}"
     if miss.get("fail") == "recent":
         return f"{side}不成線：最新 {RECENT_TOUCH_BARS} 根沒有觸點"
+    if miss.get("fail") == "pivots":
+        return f"{side}不成線：樞點未同時符合趨勢線規範"
     if miss.get("maxTouches", 0) < MIN_TOUCHES:
         return f"{side}不成線：觸點不足（最長 {miss.get('maxTouches', 0)} 點，需 ≥{MIN_TOUCHES}）"
     return f"{side}不成線：未通過四點成線規則"
 
 
-def evaluate_candidate(bars, line, kind, win_lo, lookback, min_touches=None, require_recent=True):
+def _pivots_on_line(bars, line, resistance, raw, seg, pivots):
+    """Pivots that belong to this touch segment and still sit on the drawn line."""
+    rep_of = {}
+    for cl in _touch_clusters(raw):
+        rep = _cluster_rep(cl, bars, resistance)
+        for i in cl:
+            rep_of[i] = rep
+    seg_set = set(seg)
+    used = []
+    for p in pivots or []:
+        rep = rep_of.get(p)
+        if rep is None or rep not in seg_set:
+            continue
+        if not is_touch_bar(bars[p], y_at(line, p), resistance):
+            continue
+        used.append(p)
+    return used
+
+
+def evaluate_candidate(
+    bars, line, kind, win_lo, lookback,
+    min_touches=None, require_recent=True, anchors=None, pivots=None,
+):
     min_touches = MIN_TOUCHES if min_touches is None else min_touches
     n = len(bars)
     last_i = n - 1
     resistance = kind == "resistance"
     raw = collect_raw_touches(bars, line, resistance, win_lo, last_i)
     recent_lo = (last_i - (RECENT_TOUCH_BARS - 1)) if (require_recent and RECENT_TOUCH_BARS > 0) else None
-    picked = choose_touch_segment(raw, min_touches, recent_lo)
+    picked = choose_touch_segment(raw, min_touches, recent_lo, bars, resistance)
     if picked.get("fail"):
         return {"fail": picked["fail"], "touches": picked.get("touches", 0)}
     seg = picked["seg"]
@@ -430,18 +471,11 @@ def evaluate_candidate(bars, line, kind, win_lo, lookback, min_touches=None, req
     body_n, wick_n = pierce_counts(bars, line, resistance, first_i + 1, last_i)
     if body_n > MAX_BODY_BREAKS or wick_n > MAX_WICK_BREAKS:
         return {"fail": "breaks", "touches": len(seg), "bodyN": body_n, "wickN": wick_n}
-    out_line = dict(line)
-    horizontal = False
-    span = seg[-1] - first_i
-    p0 = y_at(line, first_i)
-    if lookback >= WINDOWS[-1] and p0:
-        drift = abs(line["m"]) * span / abs(p0)
-        if drift < HORIZ_SLOPE_PCT:
-            level = sum(y_at(line, i) for i in seg) / len(seg)
-            out_line = {"m": 0.0, "b": level}
-            horizontal = True
+    used = _pivots_on_line(bars, line, resistance, raw, seg, pivots)
+    if anchors and any(a not in used for a in anchors):
+        return {"fail": "pivots", "touches": len(seg)}
     packed = pack_line(
-        bars, out_line, kind, seg, body_n, wick_n, lookback, horizontal=horizontal
+        bars, line, kind, seg, body_n, wick_n, lookback, pivots=used,
     )
     return {"line": packed}
 
@@ -476,6 +510,7 @@ def collect_side_line(bars, lookback, kind, min_touches=None, require_recent=Tru
             ev = evaluate_candidate(
                 bars, line, kind, win_lo, actual,
                 min_touches=min_touches, require_recent=require_recent,
+                anchors=(i1, i2), pivots=pts,
             )
             cand = ev.get("line")
             if cand is None:
@@ -536,6 +571,8 @@ def shift_line(L, offset: int):
     out = dict(L)
     out["line"] = line
     out["touches"] = touches
+    if L.get("pivots") is not None:
+        out["pivots"] = [i - offset for i in L["pivots"] if i >= offset]
     for key in ("start", "drawFrom", "drawTo"):
         if out.get(key) is not None:
             out[key] = out[key] - offset
@@ -569,6 +606,7 @@ def slim_line(L):
         "score": L.get("score"),
         "label": L.get("label"),
         "type": L.get("type"),
+        "pivots": L.get("pivots"),
     }
 
 

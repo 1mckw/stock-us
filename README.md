@@ -1,6 +1,6 @@
 # stock-us
 
-NDX100 / DJI30 / CRYPTO10 日線掃描器：四點成線趨勢線、Creek / Ice，可存 Chartpack。
+NDX100 / DJI30 / CRYPTO10 日線掃描器：四點成線趨勢線，可存 Chartpack。
 
 - 股票：Yahoo 日線（先 `5y`，失敗再 `10y`）
 - 加密貨幣：Bybit USDT 永續（`BTCUSDT` 等前 10 檔，不含穩定幣）

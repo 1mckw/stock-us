@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local server for NDX100 scanner — serves HTML, proxies Yahoo/Nasdaq, saves chartpacks."""
+"""Local server for NDX100 scanner — serves HTML, proxies Yahoo, saves chartpacks."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,7 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 ROOT = Path(__file__).resolve().parent
 PACKS_DIR = ROOT / "chartpacks"
@@ -105,6 +105,43 @@ def bybit_to_yahoo_chart(payload: dict, symbol: str) -> dict:
             }]
         }
     }
+
+
+def fetch_ndx100_symbols() -> list[str]:
+    """Nasdaq-100 members from Yahoo quoteSummary components (needs a crumb cookie)."""
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
+
+    def _open(url: str, timeout: int = 12, accept: str = "*/*") -> bytes:
+        req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": accept})
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return e.read()
+            raise
+
+    _open("https://fc.yahoo.com", timeout=8)
+    crumb = _open("https://query1.finance.yahoo.com/v1/test/getcrumb", timeout=8).decode().strip()
+    if not crumb or crumb.startswith("{") or crumb.startswith("<"):
+        raise RuntimeError("yahoo crumb missing")
+    url = (
+        "https://query1.finance.yahoo.com/v10/finance/quoteSummary/%5ENDX"
+        f"?modules=components&formatted=false&crumb={quote(crumb)}"
+    )
+    data = json.loads(_open(url, accept="application/json").decode())
+    rows = (
+        (((data.get("quoteSummary") or {}).get("result") or [{}])[0].get("components") or {}).get("components")
+        or []
+    )
+    syms = sorted({
+        str(s).upper()
+        for s in rows
+        if isinstance(s, str) and s[:1].isalpha() and not s.startswith("^")
+    })
+    if len(syms) < 50:
+        raise RuntimeError(f"yahoo ndx components {len(syms)}")
+    return syms
 
 
 def http_get(url: str, timeout: int = 30, extra_headers: dict | None = None) -> bytes:
@@ -311,8 +348,8 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/ndx100":
             try:
-                raw = http_get("https://api.nasdaq.com/api/quote/list-type/nasdaq100")
-                self._bytes(200, raw, "application/json")
+                syms = fetch_ndx100_symbols()
+                self._json(200, {"symbols": syms, "count": len(syms), "source": "yahoo"})
             except Exception as e:
                 self._json(502, {"error": str(e)})
             return
