@@ -25,7 +25,7 @@ jobs:
   site:
     if: github.event_name != 'push' || github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 30
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
@@ -39,7 +39,9 @@ jobs:
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         env:
           PYTHONUNBUFFERED: "1"
-        run: python scan.py --index both --sleep 0.3
+        run: |
+          pip install numpy
+          python scan.py --index both --sleep 0 --workers 4
       - name: Commit results
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |

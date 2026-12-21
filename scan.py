@@ -12,8 +12,14 @@ from __future__ import annotations
 import argparse
 import json
 import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
+
+try:
+    import numpy as np
+except ImportError:
+    np = None
 
 from server import (
     CRYPTO30_SYMBOLS,
@@ -344,25 +350,152 @@ def choose_touch_segment(indices, min_touches, recent_lo=None, bars=None, resist
     return {"seg": max(enough, key=_seg_key)}
 
 
-def collect_raw_touches(bars, line, resistance, start_i, end_i):
+def _bar_cols(bars):
+    """Parallel columns so the touch scan does not call back into dict helpers."""
+    h, l, bt, bb = [], [], [], []
+    for bar in bars:
+        o = bar["o"]
+        c = bar["c"]
+        h.append(bar["h"])
+        l.append(bar["l"])
+        if o >= c:
+            bt.append(o)
+            bb.append(c)
+        else:
+            bt.append(c)
+            bb.append(o)
+    if np is None:
+        return h, l, bt, bb
+    return (
+        np.asarray(h, dtype=np.float64),
+        np.asarray(l, dtype=np.float64),
+        np.asarray(bt, dtype=np.float64),
+        np.asarray(bb, dtype=np.float64),
+    )
+
+
+def collect_raw_touches(cols, line, resistance, start_i, end_i):
+    """Same hits as is_touch_bar, without a Python call per bar."""
+    h, l, bt, bb = cols
+    m = line["m"]
+    b0 = line["b"]
+    pct = TOUCH_TOL_PCT
     hits = []
-    for i in range(start_i, end_i + 1):
-        if is_touch_bar(bars[i], y_at(line, i), resistance):
-            hits.append(i)
+    append = hits.append
+    if resistance:
+        for i in range(start_i, end_i + 1):
+            lp = m * i + b0
+            tol = abs(lp) * pct
+            if tol < 1e-9:
+                tol = 1e-9
+            hv = h[i]
+            if abs(hv - lp) <= tol:
+                append(i)
+                continue
+            if bb[i] > lp:
+                continue
+            if hv < lp - tol or l[i] > lp + tol:
+                continue
+            if bt[i] <= lp + tol:
+                append(i)
+    else:
+        for i in range(start_i, end_i + 1):
+            lp = m * i + b0
+            tol = abs(lp) * pct
+            if tol < 1e-9:
+                tol = 1e-9
+            lv = l[i]
+            if abs(lv - lp) <= tol:
+                append(i)
+                continue
+            if bt[i] < lp:
+                continue
+            if h[i] < lp - tol or lv > lp + tol:
+                continue
+            if bb[i] >= lp - tol:
+                append(i)
     return hits
 
 
-def pierce_counts(bars, line, resistance, start_i, end_i):
-    body_n = wick_n = 0
-    for i in range(start_i, end_i + 1):
-        lp = y_at(line, i)
-        bar = bars[i]
-        if body_full_cross(bar, lp, resistance):
-            body_n += 1
-        elif is_touch_bar(bar, lp, resistance):
-            continue
-        elif wick_only_cross(bar, lp, resistance):
-            wick_n += 1
+def _pierce_numpy(cols, line, resistance, start_i, end_i):
+    if start_i > end_i:
+        return 0, 0
+    h, l, bt, bb = cols
+    idx = np.arange(start_i, end_i + 1, dtype=np.float64)
+    lp = line["m"] * idx + line["b"]
+    hv = h[start_i:end_i + 1]
+    lv = l[start_i:end_i + 1]
+    btv = bt[start_i:end_i + 1]
+    bbv = bb[start_i:end_i + 1]
+    tol = np.maximum(np.abs(lp) * TOUCH_TOL_PCT, 1e-9)
+    outside = (hv < lp - tol) | (lv > lp + tol)
+    if resistance:
+        full = bbv > lp
+        tip = np.abs(hv - lp) <= tol
+        touch = tip | (~full & ~outside & (btv <= lp + tol))
+        wick = ~full & ~touch & (hv > lp) & (btv <= lp)
+    else:
+        full = btv < lp
+        tip = np.abs(lv - lp) <= tol
+        touch = tip | (~full & ~outside & (bbv >= lp - tol))
+        wick = ~full & ~touch & (lv < lp) & (bbv >= lp)
+    return int(full.sum()), int(wick.sum())
+
+
+def pierce_counts(cols, line, resistance, start_i, end_i):
+    """Same body/wick counts as the dict helpers, without a Python call per bar."""
+    if np is not None:
+        return _pierce_numpy(cols, line, resistance, start_i, end_i)
+    h, l, bt, bb = cols
+    m = line["m"]
+    b0 = line["b"]
+    pct = TOUCH_TOL_PCT
+    body_n = 0
+    wick_n = 0
+    if resistance:
+        for i in range(start_i, end_i + 1):
+            lp = m * i + b0
+            if bb[i] > lp:
+                body_n += 1
+                continue
+            tol = abs(lp) * pct
+            if tol < 1e-9:
+                tol = 1e-9
+            hv = h[i]
+            lv = l[i]
+            btv = bt[i]
+            if abs(hv - lp) <= tol:
+                continue
+            if hv < lp - tol or lv > lp + tol:
+                if hv > lp and btv <= lp:
+                    wick_n += 1
+                continue
+            if btv <= lp + tol:
+                continue
+            if hv > lp and btv <= lp:
+                wick_n += 1
+    else:
+        for i in range(start_i, end_i + 1):
+            lp = m * i + b0
+            if bt[i] < lp:
+                body_n += 1
+                continue
+            tol = abs(lp) * pct
+            if tol < 1e-9:
+                tol = 1e-9
+            hv = h[i]
+            lv = l[i]
+            bbv = bb[i]
+            if abs(lv - lp) <= tol:
+                continue
+            if hv < lp - tol or lv > lp + tol:
+                if lv < lp and bbv >= lp:
+                    wick_n += 1
+                continue
+            if bbv >= lp - tol:
+                continue
+            if lv < lp and bbv >= lp:
+                wick_n += 1
     return body_n, wick_n
 
 
@@ -470,21 +603,22 @@ def _pivots_on_line(bars, line, resistance, raw, seg, pivots):
 
 
 def evaluate_candidate(
-    bars, line, kind, win_lo, lookback,
-    min_touches=None, require_recent=True, anchors=None, pivots=None,
+    bars, cols, line, kind, win_lo, lookback,
+    min_touches=None, require_recent=True, anchors=None, pivots=None, raw=None,
 ):
     min_touches = MIN_TOUCHES if min_touches is None else min_touches
     n = len(bars)
     last_i = n - 1
     resistance = kind == "resistance"
-    raw = collect_raw_touches(bars, line, resistance, win_lo, last_i)
+    if raw is None:
+        raw = collect_raw_touches(cols, line, resistance, win_lo, last_i)
     recent_lo = (last_i - (RECENT_TOUCH_BARS - 1)) if (require_recent and RECENT_TOUCH_BARS > 0) else None
     picked = choose_touch_segment(raw, min_touches, recent_lo, bars, resistance)
     if picked.get("fail"):
         return {"fail": picked["fail"], "touches": picked.get("touches", 0)}
     seg = picked["seg"]
     first_i = seg[0]
-    body_n, wick_n = pierce_counts(bars, line, resistance, first_i + 1, last_i)
+    body_n, wick_n = pierce_counts(cols, line, resistance, first_i + 1, last_i)
     if body_n > MAX_BODY_BREAKS or wick_n > MAX_WICK_BREAKS:
         return {"fail": "breaks", "touches": len(seg), "bodyN": body_n, "wickN": wick_n}
     used = _pivots_on_line(bars, line, resistance, raw, seg, pivots)
@@ -503,37 +637,83 @@ def _pivots_in_lookback(bars, lookback):
     return [i + start_idx for i in highs], [i + start_idx for i in lows]
 
 
-def collect_side_line(bars, lookback, kind, min_touches=None, require_recent=True):
+def _pair_lines(bars, pts, kind):
+    price = "l" if kind == "support" else "h"
+    lines = []
+    for a in range(len(pts)):
+        i1 = pts[a]
+        p1 = bars[i1][price]
+        for c in range(a + 1, len(pts)):
+            i2 = pts[c]
+            if i2 - i1 < MIN_ANCHOR_GAP:
+                continue
+            p2 = bars[i2][price]
+            if kind == "support" and p2 < p1:
+                continue
+            if kind == "resistance" and p2 > p1:
+                continue
+            lines.append((i1, i2, line_through(i1, p1, i2, p2)))
+    return lines
+
+
+def _batch_raw_touches(cols, lines, resistance, start_i, end_i):
+    """Touch indexes for many lines at once. Same rules as collect_raw_touches."""
+    h, l, bt, bb = cols
+    idx = np.arange(start_i, end_i + 1, dtype=np.float64)
+    hv = h[start_i:end_i + 1]
+    lv = l[start_i:end_i + 1]
+    btv = bt[start_i:end_i + 1]
+    bbv = bb[start_i:end_i + 1]
+    found = []
+    for off in range(0, len(lines), 4096):
+        chunk = lines[off:off + 4096]
+        m = np.fromiter((ln["m"] for _, _, ln in chunk), dtype=np.float64, count=len(chunk))
+        b0 = np.fromiter((ln["b"] for _, _, ln in chunk), dtype=np.float64, count=len(chunk))
+        lp = m[:, None] * idx[None, :] + b0[:, None]
+        tol = np.maximum(np.abs(lp) * TOUCH_TOL_PCT, 1e-9)
+        outside = (hv < lp - tol) | (lv > lp + tol)
+        if resistance:
+            tip = np.abs(hv - lp) <= tol
+            full = bbv > lp
+            body = btv <= lp + tol
+        else:
+            tip = np.abs(lv - lp) <= tol
+            full = btv < lp
+            body = bbv >= lp - tol
+        hit = tip | (~full & ~outside & body)
+        for row in hit:
+            ix = np.flatnonzero(row)
+            found.append((ix + start_i).tolist() if ix.size else [])
+    return found
+
+
+def collect_side_line(bars, lookback, kind, min_touches=None, require_recent=True, cols=None):
     n = len(bars)
     actual = min(lookback, n)
     win_lo = n - actual
     highs, lows = _pivots_in_lookback(bars, actual)
     pts = lows if kind == "support" else highs
+    if cols is None:
+        cols = _bar_cols(bars)
+    pairs = _pair_lines(bars, pts, kind)
+    raws = None
+    if np is not None and pairs:
+        raws = _batch_raw_touches(cols, pairs, kind == "resistance", win_lo, n - 1)
     best = None
     miss = _empty_miss()
-    for a in range(len(pts)):
-        for c in range(a + 1, len(pts)):
-            i1, i2 = pts[a], pts[c]
-            if i2 - i1 < MIN_ANCHOR_GAP:
-                continue
-            p1 = bars[i1]["l"] if kind == "support" else bars[i1]["h"]
-            p2 = bars[i2]["l"] if kind == "support" else bars[i2]["h"]
-            if kind == "support" and p2 < p1:
-                continue
-            if kind == "resistance" and p2 > p1:
-                continue
-            line = line_through(i1, p1, i2, p2)
-            ev = evaluate_candidate(
-                bars, line, kind, win_lo, actual,
-                min_touches=min_touches, require_recent=require_recent,
-                anchors=(i1, i2), pivots=pts,
-            )
-            cand = ev.get("line")
-            if cand is None:
-                _note_miss(miss, ev)
-                continue
-            if best is None or _line_score(cand) > _line_score(best):
-                best = cand
+    for k, (i1, i2, line) in enumerate(pairs):
+        ev = evaluate_candidate(
+            bars, cols, line, kind, win_lo, actual,
+            min_touches=min_touches, require_recent=require_recent,
+            anchors=(i1, i2), pivots=pts,
+            raw=None if raws is None else raws[k],
+        )
+        cand = ev.get("line")
+        if cand is None:
+            _note_miss(miss, ev)
+            continue
+        if best is None or _line_score(cand) > _line_score(best):
+            best = cand
     return best, miss
 
 
@@ -546,13 +726,14 @@ def _analyze_once(bars, windows=None):
     def search_kind(kind, min_touches=None, require_recent=True):
         miss = _empty_miss()
         windows_tried = 0
+        cols = _bar_cols(bars)
         for lookback in windows:
             actual = min(lookback, n)
             if actual < 80 and lookback >= 80:
                 continue
             windows_tried += 1
             line, got_miss = collect_side_line(
-                bars, actual, kind, min_touches=min_touches, require_recent=require_recent
+                bars, actual, kind, min_touches=min_touches, require_recent=require_recent, cols=cols
             )
             if line:
                 return line, None, windows_tried
@@ -666,7 +847,36 @@ def slim_line(L):
     }
 
 
-def scan_index(index: str, date_str: str, sleep_s: float) -> dict:
+def _scan_one(payload: tuple) -> dict:
+    sym, date_str, sleep_s = payload
+    try:
+        full = fetch_daily_bars(sym)
+        bars = bars_as_of(full, date_str)
+        if len(bars) < 50:
+            raise ValueError("該日期前資料不足")
+        analysis = analyze_symbol(bars)
+        if len(bars) > CHART_WINDOW:
+            analysis = shift_analysis(analysis, len(bars) - CHART_WINDOW)
+            bars = bars[-CHART_WINDOW:]
+        if sleep_s > 0:
+            time.sleep(sleep_s)
+        return {
+            "symbol": sym,
+            "bars": bars,
+            "analysis": {
+                "window": analysis["window"],
+                "up": slim_line(analysis["up"]),
+                "down": slim_line(analysis["down"]),
+                "why": analysis.get("why"),
+            },
+        }
+    except Exception as e:
+        print(f"  fail {sym}: {e}", flush=True)
+        time.sleep(sleep_s if sleep_s > 0 else 0.4)
+        return {"symbol": sym, "error": str(e)}
+
+
+def scan_index(index: str, date_str: str, sleep_s: float, workers: int = 1) -> dict:
     if index == "dji30":
         symbols = list(DJI30_SYMBOLS)
         label = "DJI30"
@@ -677,37 +887,23 @@ def scan_index(index: str, date_str: str, sleep_s: float) -> dict:
         symbols = fetch_ndx_symbols()
         label = "NDX100"
         index = "ndx100"
-    results = []
-    ok = 0
-    for i, sym in enumerate(symbols, 1):
-        print(f"[{i}/{len(symbols)}] {sym}", flush=True)
-        try:
-            full = fetch_daily_bars(sym)
-            bars = bars_as_of(full, date_str)
-            if len(bars) < 50:
-                raise ValueError("該日期前資料不足")
-            analysis = analyze_symbol(bars)
-            if len(bars) > CHART_WINDOW:
-                analysis = shift_analysis(analysis, len(bars) - CHART_WINDOW)
-                bars = bars[-CHART_WINDOW:]
-            results.append({
-                "symbol": sym,
-                "bars": bars,
-                "analysis": {
-                    "window": analysis["window"],
-                    "up": slim_line(analysis["up"]),
-                    "down": slim_line(analysis["down"]),
-                    "why": analysis.get("why"),
-                },
-            })
-            ok += 1
-        except Exception as e:
-            results.append({"symbol": sym, "error": str(e)})
-            print(f"  fail: {e}", flush=True)
-            time.sleep(sleep_s if sleep_s > 0 else 0.4)
-        else:
-            if sleep_s > 0:
-                time.sleep(sleep_s)
+    payloads = [(sym, date_str, sleep_s) for sym in symbols]
+    rows_by_sym = {}
+    total = len(symbols)
+    if workers <= 1:
+        for i, payload in enumerate(payloads, 1):
+            row = _scan_one(payload)
+            rows_by_sym[row["symbol"]] = row
+            print(f"[{i}/{total}] {row['symbol']}", flush=True)
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as ex:
+            futs = [ex.submit(_scan_one, payload) for payload in payloads]
+            for i, fut in enumerate(as_completed(futs), 1):
+                row = fut.result()
+                rows_by_sym[row["symbol"]] = row
+                print(f"[{i}/{total}] {row['symbol']}", flush=True)
+    results = [rows_by_sym[sym] for sym in symbols]
+    ok = sum(1 for row in results if "error" not in row)
     return {
         "date": date_str,
         "index": index,
@@ -816,6 +1012,7 @@ def main() -> None:
     p.add_argument("--index", choices=["ndx100", "dji30", "crypto30", "both"], default="both")
     p.add_argument("--date", default="", help="YYYY-MM-DD (UTC today if empty)")
     p.add_argument("--sleep", type=float, default=0, help="delay after each successful Yahoo request (0 = none; 429/fail still backs off)")
+    p.add_argument("--workers", type=int, default=4, help="parallel symbol workers (1 = sequential)")
     p.add_argument("--out", default="", help="output directory (default chartpacks/)")
     args = p.parse_args()
     date_str = args.date.strip() or today_iso()
@@ -825,7 +1022,7 @@ def main() -> None:
     indexes = ["ndx100", "dji30", "crypto30"] if args.index == "both" else [args.index]
     written = []
     for idx in indexes:
-        pack = scan_index(idx, date_str, args.sleep)
+        pack = scan_index(idx, date_str, args.sleep, max(1, args.workers))
         fp = out / f"{idx}-{date_str}.json"
         fp.write_text(json.dumps(pack, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         print(f"wrote {fp} · {pack['count']} ok", flush=True)
