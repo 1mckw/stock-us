@@ -2283,6 +2283,15 @@ function applyHlFallback(analysis, bars, skipLast = 0) {
   return analysis;
 }
 
+/** 已存的 Chartpack 沒重跑做線時，缺的那一側仍補 200 高／低。有趨勢線的一側不動。 */
+function ensureHlFallback(analysis, bars, skipLast) {
+  if (!analysis || !bars?.length || (analysis.up && analysis.down)) return analysis;
+  return applyHlFallback({
+    ...analysis,
+    why: analysis.why ? { ...analysis.why } : analysis.why
+  }, bars, skipLast || 0);
+}
+
 function packHlLevel(fit, kind, idx, lookback) {
   const px = kind === "support" ? fit[idx].l : fit[idx].h;
   const line = { m: 0, b: px };
@@ -2675,6 +2684,18 @@ function drawChart(canvas, bars, analysis, symbol, opts = {}) {
     ctx.stroke();
     ctx.setLineDash([]);
 
+    if (isHlLine(L)) {
+      const label = L.label || (L.type === "hlHigh" ? "200高" : "200低");
+      ctx.font = sans(compact ? 9 : 11, 600);
+      const tw = ctx.measureText(label).width;
+      const y = y0;
+      const x = Math.max(x0 + 4, left + pw - tw - 8);
+      ctx.fillStyle = color;
+      ctx.textAlign = "left";
+      ctx.textBaseline = L.type === "hlHigh" ? "bottom" : "top";
+      ctx.fillText(label, x, y + (L.type === "hlHigh" ? -3 : 3));
+    }
+
     const resistance = L.kind === "resistance";
     const wickPx = (ti) => resistance ? bars[ti].h : bars[ti].l;
     const clusters = acceptedTouchClusters(bars, L);
@@ -2845,6 +2866,10 @@ function legendHtml(analysis) {
       L.type === "ice" || L.type === "hlHigh" ? "c-ice" :
       L.type === "uptrend" ? "c-up" : "c-down";
     const name = L.label;
+    if (isHlLine(L)) {
+      parts.push(`<span class="lg ${cls}"><b>${name}</b><em>${fmtPrice(L.line?.b)} · ${L.windowSize}K</em></span>`);
+      return;
+    }
     parts.push(
       `<span class="lg ${cls}"><b>${name}</b><em>${L.touches.length} 觸點${L.pivots ? ` · 樞點 ${L.pivots.length}` : ""}${L.keptFrom === "previous" ? " · 沿用" : ""}${L.fitSkip ? ` · 忽略${L.fitSkip}根` : ""} · 實體 ${L.bodyBreaks} · 引線 ${L.wickBreaks ?? 0} · ${L.windowSize}K</em></span>`
     );
@@ -2861,12 +2886,6 @@ function legendHtml(analysis) {
   if (!analysis?.down) addWhy(analysis?.why?.resistance);
   if (analysis?.autoNegSlope) {
     parts.push(`<span class="lg is-why"><b>斜率可負</b><em>不成線時自動開啟</em></span>`);
-  }
-  if (analysis?.hlFallbackSupport || analysis?.hlFallbackResistance) {
-    const bits = [];
-    if (analysis.hlFallbackSupport) bits.push("支撐");
-    if (analysis.hlFallbackResistance) bits.push("壓力");
-    parts.push(`<span class="lg is-why"><b>200高低</b><em>${bits.join("／")}趨勢線不成線，改畫水平 200 高／低</em></span>`);
   }
   if (!parts.length) {
     parts.push("<span class=\"lg is-why\"><b>不成線</b><em>此視窗未能形成有效四點趨勢線</em></span>");
@@ -3563,7 +3582,7 @@ function rowAnalysis(row, skipOverride) {
   const recent = recentTouchN();
   const neg = state.allowNegSlope ? "1" : "0";
   if (skip === 0 && neg === "0" && row.analysis && (row.analysis.up || row.analysis.down || row.analysis.why)) {
-    return row.analysis;
+    return ensureHlFallback(row.analysis, row.bars, skip);
   }
   const key = "auto:" + skip + ":" + recent + ":" + neg;
   if (!row._skipBy) row._skipBy = {};
