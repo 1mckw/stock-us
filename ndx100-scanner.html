@@ -1266,7 +1266,6 @@
             <button type="button" class="filter-chip" id="filterBreakout" data-filter="breakout" aria-pressed="false" title="趨勢線近 5 根收盤超出線 1.5% 才算突破，誤差內算觸碰。200 高低不計入。加上「過去訊號」則改看忽略 1–20 根">突破</button>
             <button type="button" class="filter-chip" id="filterReclaim" data-filter="reclaim" aria-pressed="false" title="趨勢線近 5 根先收盤跌破，之後有一根整根 K 回到持有側。200 高低不計入。加上「過去訊號」則改看忽略 1–20 根">收回</button>
             <button type="button" class="filter-chip" id="filterTouch" data-filter="touch" aria-pressed="false" title="趨勢線近 5 根觸碰。200 高低不計入">觸碰</button>
-            <button type="button" class="filter-chip" id="filterPast" data-filter="past" aria-pressed="false" title="忽略 1–20 根內趨勢線曾出現突破或收回（不含 200 高低）；與突破／收回同時開時只看該種訊號">過去訊號</button>
           </div>
         </div>
         <span class="filter-meta" id="filterMeta">顯示全部</span>
@@ -1900,6 +1899,22 @@ function clusterRep(cluster, bars, resistance) {
 
 function mergeTouchIndices(indices, bars, resistance) {
   return touchClusters(indices).map(cl => clusterRep(cl, bars, resistance));
+}
+
+/** 採用段裡每個觸點所屬的合併簇，含被合併掉的 K。 */
+function acceptedTouchClusters(bars, L) {
+  if (!isTrendLine(L) || !L.touches?.length) return [];
+  const resistance = L.kind === "resistance";
+  const startI = Math.max(0, L.start | 0);
+  const endI = Math.min(bars.length - 1, L.drawTo != null ? L.drawTo : bars.length - 1);
+  if (startI > endI) return [];
+  const raw = collectRawTouches(bars, L.line, resistance, startI, endI);
+  const reps = new Set(L.touches);
+  const out = [];
+  for (const members of touchClusters(raw)) {
+    if (reps.has(clusterRep(members, bars, resistance))) out.push(members);
+  }
+  return out;
 }
 
 function touchSegments(indices, bars, resistance) {
@@ -2563,30 +2578,6 @@ function drawChart(canvas, bars, analysis, symbol, opts = {}) {
     if (i >= skipFrom) ctx.globalAlpha = 1;
   }
 
-  /* every confirmed swing pivot in view; line pivots redraw in line color on top */
-  {
-    const { highs, lows } = findPivots(bars, CFG.pivotLeft, CFG.pivotRight);
-    const pivotR = compact ? 2.1 : 2.7;
-    const drawPivot = (pi, price) => {
-      if (pi < visFrom || pi >= visTo) return;
-      const x = xAt(pi - start);
-      const y = yPx(price);
-      ctx.beginPath();
-      ctx.moveTo(x, y - pivotR);
-      ctx.lineTo(x + pivotR * 0.72, y);
-      ctx.lineTo(x, y + pivotR);
-      ctx.lineTo(x - pivotR * 0.72, y);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    };
-    ctx.lineWidth = 1.15;
-    ctx.strokeStyle = c.wick;
-    ctx.fillStyle = c.bg;
-    for (const pi of lows) drawPivot(pi, bars[pi].l);
-    for (const pi of highs) drawPivot(pi, bars[pi].h);
-  }
-
   /* trend lines and touches */
   const placedSkipLabels = [];
   const placeSkipLabel = (line, tw, th, preferBelow, absEnd) => {
@@ -2684,16 +2675,62 @@ function drawChart(canvas, bars, analysis, symbol, opts = {}) {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    ctx.fillStyle = color;
-    ctx.strokeStyle = c.bg;
+    const resistance = L.kind === "resistance";
+    const wickPx = (ti) => resistance ? bars[ti].h : bars[ti].l;
+    const clusters = acceptedTouchClusters(bars, L);
+    const repSet = new Set(L.touches || []);
+    const seen = new Set();
+    const inView = (ti) => ti >= visFrom && ti < visTo && ti < bars.length;
     ctx.lineWidth = 1;
-    for (const ti of L.touches || []) {
-      if (ti < visFrom || ti >= visTo) continue;
-      const px = L.kind === "support" ? bars[ti].l : bars[ti].h;
+    ctx.strokeStyle = color;
+    for (const members of clusters) {
+      const visible = members.filter(inView);
+      if (visible.length > 1) {
+        const pad = compact ? 5 : 7;
+        let x0 = Infinity;
+        let x1 = -Infinity;
+        let yEdge = resistance ? Infinity : -Infinity;
+        for (const ti of visible) {
+          const x = xAt(ti - start);
+          const y = yPx(wickPx(ti));
+          x0 = Math.min(x0, x);
+          x1 = Math.max(x1, x);
+          yEdge = resistance ? Math.min(yEdge, y - pad) : Math.max(yEdge, y + pad);
+        }
+        const cap = resistance ? 3.5 : -3.5;
+        ctx.globalAlpha = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(x0, yEdge + cap);
+        ctx.lineTo(x0, yEdge);
+        ctx.lineTo(x1, yEdge);
+        ctx.lineTo(x1, yEdge + cap);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+      for (const ti of visible) seen.add(ti);
+    }
+    const drawTouch = (ti, hollow) => {
+      if (!inView(ti)) return;
+      const r = hollow ? (compact ? 1.7 : 2.2) : (compact ? 2 : 2.8);
       ctx.beginPath();
-      ctx.arc(xAt(ti - start), yPx(px), compact ? 2 : 2.8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      ctx.arc(xAt(ti - start), yPx(wickPx(ti)), r, 0, Math.PI * 2);
+      if (hollow) {
+        ctx.fillStyle = c.bg;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.25;
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = color;
+        ctx.strokeStyle = c.bg;
+        ctx.lineWidth = 1;
+        ctx.fill();
+        ctx.stroke();
+      }
+    };
+    for (const ti of seen) drawTouch(ti, !repSet.has(ti));
+    for (const ti of L.touches || []) {
+      if (!seen.has(ti)) drawTouch(ti, false);
     }
     const pivotR = compact ? 3 : 4;
     ctx.lineWidth = 1.5;
@@ -3307,8 +3344,7 @@ function syncFilterChips(opts = {}) {
   const map = [
     ["filterBreakout", "breakout"],
     ["filterReclaim", "reclaim"],
-    ["filterTouch", "touch"],
-    ["filterPast", "past"]
+    ["filterTouch", "touch"]
   ];
   for (const [id, key] of map) {
     const el = $(id);
@@ -4484,10 +4520,6 @@ $("filterReclaim").onclick = () => {
 $("filterTouch").onclick = () => {
   state.filters.touch = !state.filters.touch;
   applyFilters({ popKey: "touch" });
-};
-$("filterPast").onclick = () => {
-  state.filters.past = !state.filters.past;
-  applyFilters({ popKey: "past" });
 };
 syncFilterChips();
 function applyLineMode(pop) {
