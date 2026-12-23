@@ -6,6 +6,8 @@ Trend lines follow the four-point expanding-window rules (same concept as ts):
   Touches within 5 bars collapse to the cluster high (resistance) or low (support).
   Anchor pivots must sit on the drawn line and inside the accepted touch segment.
   Draw from the first touch through the latest bar of the search window.
+  A new scan fits the latest bars, recounts the previous chartpack line on those
+  bars, and keeps the line with more touches.
 """
 from __future__ import annotations
 
@@ -844,7 +846,145 @@ def slim_line(L):
         "type": L.get("type"),
         "pivots": L.get("pivots"),
         "fitSkip": L.get("fitSkip") or 0,
+        **({"keptFrom": L["keptFrom"]} if L.get("keptFrom") else {}),
     }
+
+
+def _is_trend_line(L) -> bool:
+    if not L or not L.get("line"):
+        return False
+    if L.get("type") in ("hlLow", "hlHigh", "creek", "ice"):
+        return False
+    return L.get("kind") in ("support", "resistance")
+
+
+def _align_shift(prev_bars, next_bars):
+    """prev_index - shift = next_index for the same bar time."""
+    if not prev_bars or not next_bars:
+        return None
+    index = {}
+    for i, bar in enumerate(prev_bars):
+        t = bar.get("t")
+        if t is not None and t not in index:
+            index[t] = i
+    for j, bar in enumerate(next_bars):
+        t = bar.get("t")
+        if t in index:
+            return index[t] - j
+    return None
+
+
+def _project_line(L, shift, n):
+    line = L.get("line") or {}
+    m = float(line.get("m") or 0)
+    b = float(line.get("b") or 0)
+    out = dict(L)
+    out["line"] = {"m": m, "b": b + m * shift}
+
+    def move(xs):
+        return [i - shift for i in (xs or []) if 0 <= (i - shift) < n]
+
+    out["touches"] = move(L.get("touches"))
+    if L.get("pivots") is not None:
+        out["pivots"] = move(L["pivots"])
+    for key in ("start", "drawFrom", "drawTo"):
+        if out.get(key) is not None:
+            out[key] = out[key] - shift
+    return out
+
+
+def _recount_line(bars, L):
+    """Re-apply touch, break, and pivot rules to a carried line on the latest bars."""
+    if not _is_trend_line(L):
+        return None
+    n = len(bars)
+    if n < 80:
+        return None
+    kind = L["kind"]
+    lookback = int(L.get("windowSize") or n)
+    lookback = max(80, min(lookback, n))
+    win_lo = n - lookback
+    highs, lows = _pivots_in_lookback(bars, lookback)
+    pts = lows if kind == "support" else highs
+    ev = evaluate_candidate(
+        bars, _bar_cols(bars), L["line"], kind, win_lo, lookback,
+        require_recent=True, anchors=None, pivots=pts,
+    )
+    line = ev.get("line")
+    if not line:
+        return None
+    if L.get("fitSkip"):
+        line["fitSkip"] = L["fitSkip"]
+    line["keptFrom"] = "previous"
+    return line
+
+
+def _pick_line(fresh, carried):
+    """More recounted touches wins. Equal touches: more pivots, then the fresh line."""
+    fresh_ok = fresh if _is_trend_line(fresh) else None
+    if carried is None:
+        return fresh
+    if fresh_ok is None:
+        return carried
+    fresh_n = len(fresh_ok.get("touches") or [])
+    carried_n = len(carried.get("touches") or [])
+    if carried_n != fresh_n:
+        return carried if carried_n > fresh_n else fresh_ok
+    if len(carried.get("pivots") or []) > len(fresh_ok.get("pivots") or []):
+        return carried
+    return fresh_ok
+
+
+def merge_with_previous(bars, analysis, prev_row):
+    if not analysis or not prev_row or not prev_row.get("bars"):
+        return analysis
+    shift = _align_shift(prev_row.get("bars") or [], bars)
+    if shift is None:
+        return analysis
+    prev_a = prev_row.get("analysis") or {}
+    out = dict(analysis)
+    why = dict(analysis.get("why") or {})
+    n = len(bars)
+    for key, kind in (("up", "support"), ("down", "resistance")):
+        carried = None
+        prev_L = prev_a.get(key)
+        if _is_trend_line(prev_L):
+            carried = _recount_line(bars, _project_line(prev_L, shift, n))
+        chosen = _pick_line(analysis.get(key), carried)
+        out[key] = chosen
+        if chosen is not analysis.get(key) and _is_trend_line(chosen):
+            why[kind] = None
+    out["why"] = why
+    used = None
+    for L in (out.get("up"), out.get("down")):
+        if L and L.get("windowSize"):
+            used = L["windowSize"] if used is None else max(used, L["windowSize"])
+    if used is not None:
+        out["window"] = used
+    return out
+
+
+def load_previous_rows(out: Path, index: str, date_str: str) -> dict:
+    """Latest saved pack for this index on or before date_str."""
+    dated = []
+    prefix = f"{index}-"
+    for fp in out.glob(f"{prefix}*.json"):
+        date = fp.stem[len(prefix):]
+        if len(date) == 10 and date[4] == "-" and date[7] == "-" and date <= date_str:
+            dated.append((date, fp))
+    if not dated:
+        return {}
+    fp = max(dated, key=lambda item: item[0])[1]
+    try:
+        data = json.loads(fp.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    rows = {}
+    for row in data.get("results") or []:
+        sym = row.get("symbol")
+        if sym and row.get("bars") and row.get("analysis"):
+            rows[sym] = row
+    return rows
 
 
 def _scan_one(payload: tuple) -> dict:
@@ -876,7 +1016,7 @@ def _scan_one(payload: tuple) -> dict:
         return {"symbol": sym, "error": str(e)}
 
 
-def scan_index(index: str, date_str: str, sleep_s: float, workers: int = 1) -> dict:
+def scan_index(index: str, date_str: str, sleep_s: float, workers: int = 1, out: Path | None = None) -> dict:
     if index == "dji30":
         symbols = list(DJI30_SYMBOLS)
         label = "DJI30"
@@ -903,6 +1043,25 @@ def scan_index(index: str, date_str: str, sleep_s: float, workers: int = 1) -> d
                 rows_by_sym[row["symbol"]] = row
                 print(f"[{i}/{total}] {row['symbol']}", flush=True)
     results = [rows_by_sym[sym] for sym in symbols]
+    previous = load_previous_rows(out or PACKS_DIR, index, date_str)
+    if previous:
+        kept = 0
+        for row in results:
+            prev = previous.get(row.get("symbol"))
+            if not prev or not row.get("bars") or not row.get("analysis"):
+                continue
+            merged = merge_with_previous(row["bars"], row["analysis"], prev)
+            row["analysis"] = {
+                "window": merged.get("window"),
+                "up": slim_line(merged.get("up")),
+                "down": slim_line(merged.get("down")),
+                "why": merged.get("why"),
+            }
+            for key in ("up", "down"):
+                L = row["analysis"].get(key) or {}
+                if L.get("keptFrom") == "previous":
+                    kept += 1
+        print(f"compared previous chartpack · kept {kept} lines", flush=True)
     ok = sum(1 for row in results if "error" not in row)
     return {
         "date": date_str,
@@ -1022,7 +1181,7 @@ def main() -> None:
     indexes = ["ndx100", "dji30", "crypto30"] if args.index == "both" else [args.index]
     written = []
     for idx in indexes:
-        pack = scan_index(idx, date_str, args.sleep, max(1, args.workers))
+        pack = scan_index(idx, date_str, args.sleep, max(1, args.workers), out)
         fp = out / f"{idx}-{date_str}.json"
         fp.write_text(json.dumps(pack, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         print(f"wrote {fp} · {pack['count']} ok", flush=True)

@@ -19,16 +19,16 @@
 <style>
   /* ============================================================
      NDX100 Scanner — data terminal
-     平面深色、單一藍色強調（只做 1px 選取線）、數字等寬
+     背景是柔光霧面玻璃：深色底上有冷暖光暈，面板透出這層光
      ============================================================ */
   :root {
-    --ground: #161618;
-    --surface: #101114;
-    --surface-2: #17181c;
+    --ground: #10141c;
+    --surface: rgba(16, 20, 28, 0.46);
+    --surface-2: rgba(255, 255, 255, 0.06);
     --raised: #1e2025;
-    --line: #282a30;
-    --line-strong: #3c3f47;
-    --rule: #202227;
+    --line: rgba(255, 255, 255, 0.14);
+    --line-strong: rgba(255, 255, 255, 0.22);
+    --rule: rgba(255, 255, 255, 0.08);
     --text: #f4f5f7;
     --muted: #a2a6ae;
     --dim: #7d828c;
@@ -52,13 +52,44 @@
     font-size: 14px;
     line-height: 1.5;
     color: var(--text);
-    background: var(--ground);
+    background: #0c1016;
     overflow-x: hidden;
     overflow-y: auto;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
+  }
+  body::before {
+    content: "";
+    position: fixed;
+    inset: -12%;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(46% 38% at 14% 8%, rgba(226, 236, 255, 0.62), transparent 68%),
+      radial-gradient(38% 34% at 92% 6%, rgba(255, 214, 184, 0.34), transparent 64%),
+      radial-gradient(42% 40% at 74% 96%, rgba(132, 178, 230, 0.4), transparent 66%),
+      radial-gradient(28% 24% at 46% 48%, rgba(255, 255, 255, 0.1), transparent 70%);
+    filter: blur(6px);
+    animation: frost-glow 26s ease-in-out infinite alternate;
+  }
+  body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    opacity: 0.28;
+    mix-blend-mode: soft-light;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)' opacity='0.7'/></svg>");
+  }
+  @keyframes frost-glow {
+    from { transform: translate3d(0, 0, 0) scale(1); }
+    to { transform: translate3d(-2.5%, 1.6%, 0) scale(1.07); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    body::before { animation: none; }
   }
   ::selection { background: rgba(74, 138, 214, 0.35); color: #fff; }
   *::-webkit-scrollbar { width: 10px; height: 10px; }
@@ -77,6 +108,8 @@
     min-width: 0;
     display: grid;
     grid-template-rows: auto minmax(100dvh, 1fr);
+    position: relative;
+    z-index: 1;
   }
 
   /* ---------- Header ---------- */
@@ -88,7 +121,10 @@
     gap: 8px;
     padding: 10px 12px;
     border-bottom: 1px solid var(--line);
-    background: var(--surface);
+    background: rgba(18, 24, 34, 0.38);
+    backdrop-filter: blur(22px) saturate(1.4);
+    -webkit-backdrop-filter: blur(22px) saturate(1.4);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
     flex-shrink: 0;
   }
 
@@ -110,7 +146,10 @@
     padding: 5px 6px;
     border: 1px solid var(--line);
     border-radius: 9px;
-    background: var(--surface-2);
+    background: rgba(255, 255, 255, 0.05);
+    backdrop-filter: blur(16px) saturate(1.3);
+    -webkit-backdrop-filter: blur(16px) saturate(1.3);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
     width: 100%;
   }
   .field {
@@ -208,7 +247,9 @@
     gap: 12px;
     padding: 7px 20px;
     border-bottom: 1px solid var(--rule);
-    background: var(--surface);
+    background: rgba(14, 18, 26, 0.34);
+    backdrop-filter: blur(20px) saturate(1.35);
+    -webkit-backdrop-filter: blur(20px) saturate(1.35);
     font-size: 12px;
     color: var(--muted);
     flex-shrink: 0;
@@ -282,7 +323,10 @@
     min-height: 0;
     overflow: hidden;
     border-right: 1px solid var(--line);
-    background: var(--surface);
+    background: rgba(12, 16, 24, 0.4);
+    backdrop-filter: blur(24px) saturate(1.35);
+    -webkit-backdrop-filter: blur(24px) saturate(1.35);
+    box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.06);
   }
   .sidebar-head {
     flex-shrink: 0;
@@ -465,7 +509,7 @@
     min-height: 0;
     overflow: hidden;
     padding: 16px 22px 26px;
-    background: var(--ground);
+    background: transparent;
   }
   .viewer-toolbar {
     display: flex;
@@ -649,7 +693,10 @@
   }
 
   .chart-wrap {
-    background: var(--surface);
+    background: rgba(16, 20, 28, 0.42);
+    backdrop-filter: blur(18px) saturate(1.3);
+    -webkit-backdrop-filter: blur(18px) saturate(1.3);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
     border: 1px solid var(--line);
     border-radius: var(--r);
     padding: 10px 12px 10px;
@@ -674,7 +721,10 @@
   .signal-cases {
     min-width: 0;
     padding: 10px 10px 12px;
-    background: var(--surface);
+    background: rgba(16, 20, 28, 0.42);
+    backdrop-filter: blur(18px) saturate(1.3);
+    -webkit-backdrop-filter: blur(18px) saturate(1.3);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
     border: 1px solid var(--line);
     border-radius: var(--r);
   }
@@ -805,7 +855,10 @@
   .pack-card {
     display: flex;
     flex-direction: column;
-    background: var(--surface);
+    background: rgba(16, 20, 28, 0.4);
+    backdrop-filter: blur(18px) saturate(1.3);
+    -webkit-backdrop-filter: blur(18px) saturate(1.3);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
     border: 1px solid var(--line);
     border-radius: var(--r);
     overflow: hidden;
@@ -815,8 +868,8 @@
   }
   .pack-card:hover,
   .pack-card:focus-visible {
-    border-color: var(--line-strong);
-    background: var(--surface-2);
+    border-color: rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.07);
   }
   .pack-card header {
     display: flex;
@@ -895,7 +948,10 @@
     padding: 28px 28px 30px;
     border: 1px solid var(--line);
     border-radius: var(--r);
-    background: var(--surface);
+    background: rgba(16, 20, 28, 0.4);
+    backdrop-filter: blur(18px) saturate(1.3);
+    -webkit-backdrop-filter: blur(18px) saturate(1.3);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
   .empty-ico {
     position: relative;
@@ -2507,6 +2563,30 @@ function drawChart(canvas, bars, analysis, symbol, opts = {}) {
     if (i >= skipFrom) ctx.globalAlpha = 1;
   }
 
+  /* every confirmed swing pivot in view; line pivots redraw in line color on top */
+  {
+    const { highs, lows } = findPivots(bars, CFG.pivotLeft, CFG.pivotRight);
+    const pivotR = compact ? 2.1 : 2.7;
+    const drawPivot = (pi, price) => {
+      if (pi < visFrom || pi >= visTo) return;
+      const x = xAt(pi - start);
+      const y = yPx(price);
+      ctx.beginPath();
+      ctx.moveTo(x, y - pivotR);
+      ctx.lineTo(x + pivotR * 0.72, y);
+      ctx.lineTo(x, y + pivotR);
+      ctx.lineTo(x - pivotR * 0.72, y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    };
+    ctx.lineWidth = 1.15;
+    ctx.strokeStyle = c.wick;
+    ctx.fillStyle = c.bg;
+    for (const pi of lows) drawPivot(pi, bars[pi].l);
+    for (const pi of highs) drawPivot(pi, bars[pi].h);
+  }
+
   /* trend lines and touches */
   const placedSkipLabels = [];
   const placeSkipLabel = (line, tw, th, preferBelow, absEnd) => {
@@ -2729,7 +2809,7 @@ function legendHtml(analysis) {
       L.type === "uptrend" ? "c-up" : "c-down";
     const name = L.label;
     parts.push(
-      `<span class="lg ${cls}"><b>${name}</b><em>${L.touches.length} 觸點${L.pivots ? ` · 樞點 ${L.pivots.length}` : ""}${L.fitSkip ? ` · 忽略${L.fitSkip}根` : ""} · 實體 ${L.bodyBreaks} · 引線 ${L.wickBreaks ?? 0} · ${L.windowSize}K</em></span>`
+      `<span class="lg ${cls}"><b>${name}</b><em>${L.touches.length} 觸點${L.pivots ? ` · 樞點 ${L.pivots.length}` : ""}${L.keptFrom === "previous" ? " · 沿用" : ""}${L.fitSkip ? ` · 忽略${L.fitSkip}根` : ""} · 實體 ${L.bodyBreaks} · 引線 ${L.wickBreaks ?? 0} · ${L.windowSize}K</em></span>`
     );
   };
   const addWhy = (text) => {
@@ -3445,7 +3525,11 @@ function rowAnalysis(row, skipOverride) {
     ? (skipOverride | 0)
     : (state.filterSkip ? (state.ignoreLastBars | 0) : 0);
   const recent = recentTouchN();
-  const key = "auto:" + skip + ":" + recent + ":" + (state.allowNegSlope ? "1" : "0");
+  const neg = state.allowNegSlope ? "1" : "0";
+  if (skip === 0 && neg === "0" && row.analysis && (row.analysis.up || row.analysis.down || row.analysis.why)) {
+    return row.analysis;
+  }
+  const key = "auto:" + skip + ":" + recent + ":" + neg;
   if (!row._skipBy) row._skipBy = {};
   if (!row._skipBy[key]) {
     row._skipBy[key] = analyzeSymbol(row.bars, "auto", skip);
@@ -3453,15 +3537,146 @@ function rowAnalysis(row, skipOverride) {
   return row._skipBy[key];
 }
 
-function analyzeRow(symbol, fullBars, dateStr, indexes) {
+function isTrendLine(L) {
+  if (!L?.line) return false;
+  if (L.type === "hlLow" || L.type === "hlHigh" || L.type === "creek" || L.type === "ice") return false;
+  return L.kind === "support" || L.kind === "resistance";
+}
+
+function alignShift(prevBars, nextBars) {
+  if (!prevBars?.length || !nextBars?.length) return null;
+  const index = new Map();
+  prevBars.forEach((bar, i) => {
+    if (bar?.t != null && !index.has(bar.t)) index.set(bar.t, i);
+  });
+  for (let j = 0; j < nextBars.length; j++) {
+    const t = nextBars[j]?.t;
+    if (index.has(t)) return index.get(t) - j;
+  }
+  return null;
+}
+
+function projectLine(L, shift, n) {
+  const m = Number(L.line?.m) || 0;
+  const b = Number(L.line?.b) || 0;
+  const move = (xs) => (xs || []).map(i => i - shift).filter(i => i >= 0 && i < n);
+  const out = {
+    ...L,
+    line: { m, b: b + m * shift },
+    touches: move(L.touches)
+  };
+  if (L.pivots) out.pivots = move(L.pivots);
+  for (const key of ["start", "drawFrom", "drawTo"]) {
+    if (out[key] != null) out[key] = out[key] - shift;
+  }
+  return out;
+}
+
+function recountLine(bars, L) {
+  if (!isTrendLine(L) || bars.length < 80) return null;
+  const kind = L.kind;
+  const lookback = Math.max(80, Math.min(L.windowSize || bars.length, bars.length));
+  const winLo = bars.length - lookback;
+  const piv = pivotsInLookback(bars, lookback);
+  const pts = kind === "support" ? piv.lows : piv.highs;
+  const ev = evaluateCandidate(bars, L.line, kind, winLo, lookback, { pivots: pts, anchors: null });
+  if (!ev.line) return null;
+  if (L.fitSkip) ev.line.fitSkip = L.fitSkip;
+  ev.line.keptFrom = "previous";
+  return ev.line;
+}
+
+function pickLine(fresh, carried) {
+  const freshOk = isTrendLine(fresh) ? fresh : null;
+  if (!carried) return fresh;
+  if (!freshOk) return carried;
+  const freshN = (freshOk.touches || []).length;
+  const carriedN = (carried.touches || []).length;
+  if (carriedN !== freshN) return carriedN > freshN ? carried : freshOk;
+  if ((carried.pivots || []).length > (freshOk.pivots || []).length) return carried;
+  return freshOk;
+}
+
+function mergePackLines(bars, analysis, prevRow) {
+  if (!analysis || !prevRow?.bars?.length) return analysis;
+  const shift = alignShift(prevRow.bars, bars);
+  if (shift == null) return analysis;
+  const prevA = prevRow.analysis || {};
+  const out = { ...analysis, why: { ...(analysis.why || {}) } };
+  for (const [key, kind] of [["up", "support"], ["down", "resistance"]]) {
+    let carried = null;
+    if (isTrendLine(prevA[key])) carried = recountLine(bars, projectLine(prevA[key], shift, bars.length));
+    const chosen = pickLine(analysis[key], carried);
+    out[key] = chosen;
+    if (chosen !== analysis[key] && isTrendLine(chosen)) out.why[kind] = null;
+  }
+  let used = null;
+  for (const L of [out.up, out.down]) {
+    if (L?.windowSize) used = used == null ? L.windowSize : Math.max(used, L.windowSize);
+  }
+  if (used != null) out.window = used;
+  return out;
+}
+
+async function loadPreviousPackRows(dateStr) {
+  const map = new Map();
+  let dates = [];
+  try {
+    if (ON_PAGES) {
+      const res = await fetch(packAsset("manifest.json"), { cache: "no-store" });
+      const json = await res.json();
+      dates = [...new Set((json.packs || []).map(p => p.date).filter(Boolean))];
+      dates.sort((a, b) => (a < b ? 1 : -1));
+    } else {
+      const res = await fetch(`${LOCAL_BASE}/api/packs`);
+      const json = await res.json();
+      dates = json.dates || [];
+    }
+  } catch (_) {
+    return map;
+  }
+  const candidates = dates.filter(d => d <= dateStr);
+  for (const d of candidates) {
+    let rows = [];
+    if (ON_PAGES) {
+      for (const key of Object.keys(INDEXES)) {
+        const json = await fetchPackJson(`${key}-${d}.json`);
+        if (json?.results) rows = rows.concat(json.results);
+      }
+    } else {
+      try {
+        const res = await fetch(`${LOCAL_BASE}/api/packs/${encodeURIComponent(d)}`);
+        if (!res.ok) continue;
+        const json = await res.json();
+        if (json?.error) continue;
+        rows = json.results || [];
+      } catch (_) {
+        continue;
+      }
+    }
+    if (!rows.length) continue;
+    for (const r of rows) {
+      if (!r?.symbol || !r.bars || !r.analysis || map.has(r.symbol)) continue;
+      map.set(r.symbol, r);
+    }
+    if (map.size) break;
+  }
+  return map;
+}
+
+function analyzeRow(symbol, fullBars, dateStr, indexes, prevRow) {
   const crypto = isCryptoSymbol(symbol, indexes);
   const bars = barsAsOf(fullBars, dateStr).map(b => compactBar(b, crypto));
   if (bars.length < 50) throw new Error("該日期前資料不足");
-  const analysis = analyzeSymbol(bars, "auto");
+  let analysis = analyzeSymbol(bars, "auto");
   if (analysis.up) analysis.up.windowSize = analysis.up.windowSize || analysis.window;
   if (analysis.down) analysis.down.windowSize = analysis.down.windowSize || analysis.window;
   const trimmed = trimBarsForPack(bars, analysis, null, crypto);
-  return { symbol, bars: trimmed.bars, analysis: trimmed.analysis };
+  return {
+    symbol,
+    bars: trimmed.bars,
+    analysis: mergePackLines(trimmed.bars, trimmed.analysis, prevRow)
+  };
 }
 
 const CHART_ZOOM_MIN = 20;
@@ -3498,6 +3713,32 @@ function redrawMainChart(row) {
     yRange: state.chartY,
     skipLast: state.ignoreLastBars
   });
+}
+
+/** 掃描當下把這一檔剛選定的趨勢線畫上主圖。 */
+function paintScanLine(row) {
+  if (!row?.bars || row.error) return;
+  state.selected = row.symbol;
+  state.view = "single";
+  showPane("singleView");
+  $("btnSingle")?.classList.add("active");
+  $("btnPack")?.classList.remove("active");
+  setViewerTitle(
+    displaySymbol(row.symbol) || "掃描",
+    state.packDate ? `做線 · ${state.packDate}` : "做線"
+  );
+  state.chartSymbol = row.symbol;
+  state.chartView = defaultChartView(row.bars);
+  state.chartY = null;
+  const v = state.chartView;
+  drawChart($("mainCanvas"), row.bars, row.analysis, row.symbol, {
+    date: state.packDate,
+    window: v.win,
+    end: v.end,
+    skipLast: 0
+  });
+  const legend = $("mainLegend");
+  if (legend) legend.innerHTML = legendHtml(row.analysis);
 }
 
 function showSingle(r, opts = {}) {
@@ -4043,9 +4284,10 @@ async function rebuildForDate(dateStr) {
   state.selected = null;
   state.pastOpen = {};
   setStatusText(`重算 ${dateStr} Chartpack…`);
+  state.prevRows = await loadPreviousPackRows(dateStr);
   for (const sym of syms) {
     try {
-      const row = analyzeRow(sym, state.cache[sym], dateStr, prevIdx[sym]);
+      const row = analyzeRow(sym, state.cache[sym], dateStr, prevIdx[sym], state.prevRows?.get(sym));
       if (prevIdx[sym]) row.indexes = prevIdx[sym];
       state.results.push(row);
     } catch (e) {
@@ -4089,6 +4331,9 @@ async function runScan() {
   const dateStr = $("packDate").value || todayISO();
   state.packDate = dateStr;
   $("packDate").value = dateStr;
+
+  setStatusText("讀取上一次 Chartpack…");
+  state.prevRows = await loadPreviousPackRows(dateStr);
 
   setStatusText("取得全部成分股…");
   let membership;
@@ -4144,14 +4389,10 @@ async function runScan() {
     if (item.full) {
       try {
         state.cache[item.sym] = item.full;
-        const row = analyzeRow(item.sym, item.full, dateStr, idxs);
+        const row = analyzeRow(item.sym, item.full, dateStr, idxs, state.prevRows?.get(item.sym));
         row.indexes = idxs;
         state.results.push(row);
-        if (!state.selected) {
-          state.selected = item.sym;
-          showSingle(row);
-          setView("single");
-        }
+        paintScanLine(row);
       } catch (e) {
         state.results.push({
           symbol: item.sym,
